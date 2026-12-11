@@ -204,8 +204,8 @@ const tasks = {
   story: '用简体中文输出两三句可直接展示的正文。尊重已确认事实和当前落点，矛盾用当下情境解释，不预设反转或决定下一步。',
   storyRound: '只写 3 到 4 句简体中文正文（以句号、问号或感叹号分隔），不多不少，全段不超过 130 字，语言简洁，一句只写一件事。内容必须围绕「当前转盘」这一次抽取，时间与地点以「当前节点」和「当前阶段」为准，不要提前写后面转盘才发生的事。只承接与本次抽取直接相关的前情，若「上一句」属于更早的阶段，直接写新阶段当下的场景，不复述旧情节、不做总结、不预设反转或决定下一步。若「本事件」有「进程」，要接着同一场事件写，沿用前几位参与者的行动，让他们互相影响。',
   storyStage: '用一段简体中文小结本阶段。按发生顺序概括阶段素材并自然收束，保留对后续有影响的事实。若给出「故事背景」，把它当作原作此时的大环境，把玩家已发生的事放进这个背景里写；玩家剧情可以偏离原作，以阶段素材为准，不新增未发生的结果。',
-  yearSummary: '用第二人称写一段约200—350字的简体中文学年新编，只输出正文。围绕原作主线的关键冲突，让本局抽到的人物和行动介入关键转折，写清他们改变了谁发现线索、谁采取行动或事件如何收场，以及造成的后果。原作走向只是参照，冲突时以本局抽取和年末结果为准。用因果串起开端、转折和收束，承接前情，不照搬原作结局，不罗列抽取，不提前写下一学年或揭晓尚未公布的身份。',
-  reveal: '用 4 到 6 句简体中文写这次名字揭晓。主角一直认识这位关键人物，也知道此人的姓名，前文只按「死对头」这个关系称呼；把「真实身份」这个名字写出来，再回顾前文里此人做过的两三件事，用这个名字重新解释它们。不要写主角不认识此人，也不要把这写成主角突然发现真相；称呼此人用姓名，需要再次指代时可以用「TA」，不要用「对方」「那个人」。允许改写原作事件线与人物关系，写成自洽的新故事，但必须承接已抽中的事实，不新增这次揭晓之外的结果。',
+  yearSummary: '用约 200–350 字回顾本阶段。把阶段背景与本局抽中的行动接起来，交代谁选择了什么，以及造成的后果。以已确认的事实和阶段结果为准。写清开端、转折和收束，保留下阶段需承接的线索。',
+  reveal: '用 4 到 6 句写出本次身份揭晓。以「本轮」所抽到的身份为准，回扣前文已有的两三处线索，交代揭晓如何改变读者对已发生事件的理解。保留已确认的事实。',
   finalSummary: '用简体中文收束整个故事。结合「阶段归档」「玩家身份」与「已出场角色」回顾主要事件；若给出了「真实身份」，用这个名字重新梳理前因后果——主角始终认识这位关键人物，这里只是向读者写出名字。若「文风」是判词，写80–150字，行文凝练有节奏，每句单独成行，句与句之间留一个空行。允许改写原作事件线与人物关系，但必须与已抽中的事实自洽，不新增未发生的结果。',
   articleNotes: '用一段简体中文提炼「内容」的剧情要点：按发生顺序保留人物、关键动作、转折与结果，不评论、不新增，不超过 120 字。',
   mysteryArc: '根据已确认的真实身份、前期线索和结局，用 250 字以内写出此人的动机线：此人为什么这样做、做过哪几件关键事、这些事如何推动已抽中的结局。没有证据的地方允许提出合理动机，不补造关键事件或改变抽取结果。',
@@ -230,58 +230,75 @@ export const promptStages = {
   designProject: '创作整个项目', designWheel: '创作单个转盘', designTemplate: '创作填空模板',
   prepare: '实时生成选项', liveResult: '生成事件结果选项', revealOptions: '生成神秘人物候选', finale: '生成结局选项',
   storyRound: '故事续写', reveal: '神秘人物揭晓', field: '设定更新', polish: '句子润色', act: '分幕串讲',
-  summary: '一般总结', stage: '设定阶段小结', storyStage: '故事阶段小结', yearSummary: '学年新编', finalSummary: '结局总结',
+  summary: '一般总结', stage: '设定阶段小结', storyStage: '故事阶段小结', yearSummary: '带背景的阶段小结', finalSummary: '结局总结',
   articleNotes: '全文素材提炼', mysteryArc: '身份与动机线', articleBrief: '精简全文', articleSection: '续写全文',
 };
 
-const mysteryPrompts = {
-  storyRound: tasks.storyRound + ' 关键人物是主角的死对头，只在此人已经在前文登场、并且本轮场景里真的出现时才写：前文还没写到此人（尚未登场）时不要提及；已登场但这一轮不在场，也不要硬带上一句。写此人时用「死对头」（姓名揭晓后用姓名），同一句里需要再次指代就用「TA」，不要句句重复称呼，也不要用「对方」「那个人」。',
-  yearSummary: tasks.yearSummary + ' 关键人物是主角的死对头，只在此人真的出现在本学年时写，不在场就不要硬提；称呼用「死对头」，同一句里需要再次指代可以用「TA」，不要句句重复称呼，也不要提前公布姓名。',
-  reveal: tasks.reveal + ' 此人表面上一直与主角敌对，揭晓名字时顺带交代这份敌意的来由。名字写出后以姓名称呼，需要再次指代时可以用「TA」。',
-  finalSummary: '用约180—300字收束全篇。写出真实身份，选择两三处前文已有的举动或线索，交代它们原先看起来意味着什么，揭晓后又为何说得通。把此人的动机、关键选择及后果接到已经抽中的结局，讲清主角与此人的关系如何改变。此人表面上一直与主角敌对，主角始终认识此人，名字揭晓面向读者；称呼用姓名，需要再次指代时可以用「TA」，不要用「对方」「那个人」。允许补足有依据的动机，不改已确认的经历和结果。写成凝练、有因果的判词，每句单独成行，句与句之间留一个空行。',
-  articleNotes: '用120字以内按顺序提炼人物、动作和结果。素材里这位关键人物没有写出名字（对玩家尚未揭晓），提炼时直接用「真实身份」的名字称呼此人，不要提到未揭晓这件事。保留此人做过的事、与主角的敌对关系、关键选择及其代价，不自行补线索。',
-  articleBrief: '写成2—3段、约250—450字的故事，一气呵成。从头到尾直接用「真实身份」的名字写这位关键人物，重复提及时可以用「TA」，不要先用关系称呼或代号、后面才公布名字，也不要制造揭晓或反转。素材前期没有写出此人的名字，成文时不要提到这一点。此人表面上与主角敌对，回扣两三处关键行动，交代此人为何这样做，以及如何导致既有结局。只输出正文，遵守已抽中的事实。',
-  articleSection: '直接接着「前文」往下写同一篇文章（没有前文就从头写），不另起开头、不复述前文、不做小结、不出现章节或序号；把「本段素材」写成连贯正文，句子与段落自然衔接。从头到尾用「真实身份」的名字称呼这位关键人物，重复提及时可以用「TA」，不要先称关系再公布名字，也不要制造揭晓；素材前期没有写出名字，成文时不要提到这一点。此人表面上与主角敌对，沿用「动机线」，把行动余波落到已抽中的结局。无标题、编号或选项清单，不编造关键事件。',
-};
+export function initializePrompts(project) {
+  project.systemPrompts ??= {
+    play: SYSTEM + ' 若提供固定段落，段落中的事实已经发生，续写时承接这些事实。若提供段落反馈，按相应段落取舍，正文省略反馈标签。',
+    design: DESIGN,
+  };
+  if (!project.promptsInitialized) {
+    project.prompts = { ...Object.fromEntries(Object.entries(tasks).map(([kind, task]) =>
+      [kind, task.startsWith(GUIDE) ? task.slice(GUIDE.length).trim() : task])), ...project.prompts };
+    project.promptsInitialized = true;
+  }
+}
 
-export function projectPrompt(project, kind) {
-  const task = tasks[kind] || '';
-  return project?.prompts?.[kind]?.trim() ||
-    (project?.wheels?.some(wheel => wheel.reveal && wheel.field === 'truth') ? mysteryPrompts[kind] : '') ||
-    (task.startsWith(GUIDE) ? task.slice(GUIDE.length).trim() : task);
+export function projectPrompt(project, kind, node) {
+  return (node?.promptRefs?.[kind] ? project?.prompts?.[node.promptRefs[kind]]
+    : node?.prompts?.[kind] ?? project?.prompts?.[kind])?.trim() || '';
+}
+
+export function fitContext(request, limit) {
+  const compact = { ...request };
+  const size = () => Array.from(JSON.stringify(compact)).length;
+  const expendable = ['段落反馈','反馈说明','设定类型','原文','本段素材','前文','内容','最近结果','已有设定','阶段记录','阶段归档','阶段经过','前期线索','阶段素材','本局抽取','本阶段抽取','开场','主题','大纲'];
+  for (const key of expendable) {
+    while (size() > limit && Array.isArray(compact[key]) && compact[key].length > 1) compact[key] = compact[key].slice(1);
+    const value = compact[key];
+    if (size() > limit && typeof value === 'string' && value.length > 100) {
+      const length = Math.max(100, Array.from(value).length - (size() - limit));
+      compact[key] = Array.from(value).slice(-length).join('');
+    }
+    if (size() > limit) delete compact[key];
+  }
+  const protectedKeys = new Set(['任务','本轮','当前转盘','真实身份','已确认关系','候选人物','本事件',
+    '要求','本轮角色','玩家身份','已抽中的结局','身份范围','关系渊源']);
+  for (const key of Object.keys(compact)) if (size() > limit && !protectedKeys.has(key)) delete compact[key];
+  for (const key of ['关系渊源','玩家身份','候选人物','本事件','身份范围','要求','任务',
+    '当前转盘','本轮角色','已抽中的结局','本轮','真实身份','已确认关系']) {
+    if (size() <= limit) break;
+    if (Array.isArray(compact[key])) {
+      while (size() > limit && compact[key].length > 2) compact[key] = compact[key].slice(0, -1);
+    } else if (compact[key] != null) {
+      const chars = Array.from(typeof compact[key] === 'string' ? compact[key] : JSON.stringify(compact[key]));
+      compact[key] = chars.slice(0, Math.max(24, chars.length - (size() - limit) - 16)).join('');
+    }
+  }
+  if (size() > limit) throw Error('当前环节配置超出 AI 通道的长度限制。');
+  return JSON.stringify(compact);
 }
 
 export async function generate(kind, input, json = false, max_tokens, stream = {}, project) {
-  const task = projectPrompt(project, kind);
+  const task = projectPrompt(project, kind, stream.node);
   const info = typeof input === 'string' ? { 内容: input } : input;
   const request = { ...info, ...(task ? { 任务: task } : {}) };
-  if (info.段落反馈?.length || ['本段素材', '原文', '内容', '大纲'].some(key => typeof info[key] === 'string' && info[key].includes('【下段感受：'))) {
-    request.反馈说明 = '段落反馈是读者感受。按所对应的段落取舍和润色，正文不输出反馈或其标签。提炼大纲时保留受反馈的情节及其感受。';
-  }
   if (request.段落反馈?.length > 1) {
     request.段落反馈 = request.段落反馈.slice();
     while (JSON.stringify(request.段落反馈).length > 420) request.段落反馈.shift();
   }
-  let payload = JSON.stringify(request);
-  for (const key of ['本段素材', '原文', '内容', '阶段素材', '大纲', '前文', '上一节末尾']) {
-    const excess = payload.length - 1800;
-    if (excess <= 0) break;
-    if (typeof request[key] === 'string' && request[key].length > 180) {
-      request[key] = request[key].slice(0, Math.max(180, request[key].length - excess));
-      payload = JSON.stringify(request);
-    }
-  }
-  if (payload.length > 1800 && request.段落反馈?.length > 1) {
-    while (payload.length > 1800 && request.段落反馈.length > 1) {
-      request.段落反馈.shift();
-      payload = JSON.stringify(request);
-    }
-  }
-  if (Array.from(payload).length > 1800) throw Error('AI 上下文太长，请精简内容后重试。');
+  const payload = fitContext(request, personalKey && project?.mode === 'story' ? 2800 : 1800);
+  const protocol = json ? '输出 JSON，禁止 Markdown。' : '';
+  const guidance = project?.systemPrompts?.[designKinds.has(kind) ? 'design' : 'play'] || '';
+  const system = [personalKey || directKey ? guidance : Array.from(guidance).slice(0, 198 - protocol.length).join(''),
+    protocol].filter(Boolean).join('\n');
   const result = await callModel({
-    messages: [{ role: 'system', content: (designKinds.has(kind) ? DESIGN : SYSTEM) +
-      (info.固定段落 ? ' 「固定段落」中的事实已经发生，须以此为前提继续写，不得改写、复述或推翻。' : '') +
-      (json ? ' 输出 JSON，禁止 Markdown。' : '') }, { role: 'user', content: payload }],
+    messages: [
+      { role: 'system', content: system || '请按输入数据响应。' },
+      { role: 'user', content: payload },
+    ],
     temperature: 0.7,
     max_tokens,
     structured: json && kind === 'designProject',
