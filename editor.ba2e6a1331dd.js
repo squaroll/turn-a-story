@@ -191,6 +191,8 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     openView(() => '高级设置', () => ({
       body: [
         field('结局文风', input(project.finalTone || '', value => { project.finalTone = value.trim(); })),
+        project.mode === 'story' ? toggle('阶段切换时自动小结', '切换阶段时回顾刚结束的阶段。',
+          project.autoStageSummary !== false, value => { project.autoStageSummary = value; }) : null,
         toggle('生成设定条目', '设定模式将结果整理成可积累的条目。', project.fieldUpdates !== false, value => { project.fieldUpdates = value; }),
         objectField(project, 'stageBackgrounds', '阶段背景', '阶段名称 → 背景文字'),
         objectField(project, 'factionLimits', '阵营容量', '阵营名称 → 可收录的类型数量'),
