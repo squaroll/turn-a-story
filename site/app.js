@@ -2,7 +2,7 @@ import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wh
 import { drawWheelArtwork } from './wheel-art.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.js';
 import { examples, repairSchoolEventRoutes } from './examples.js';
-import { revealPools, relationScopes } from './example-data.js';
+import { revealPools, relationScopes, keyRelation } from './example-data.js';
 import { openShareCard, shareText } from './share.js';
 import { polishArticle } from './article.js';
 import { editProject } from './editor.js';
@@ -35,6 +35,9 @@ try {
       const demo = project && demos.find(item => item.id === project.id);
       if (demo?.stageBackgrounds) project.stageBackgrounds = demo.stageBackgrounds;
       if (demo?.finalTone && !project.finalTone) project.finalTone = demo.finalTone;
+      // 旧副本/旧存档的关系盘还没绑定「死对头」称呼，补上，正文一律用这个称呼。
+      const ally = project?.wheels?.find(wheel => wheel.field === 'ally');
+      if (ally && !ally.alias) ally.alias = keyRelation;
       // 旧存档里的关键人物还是均等权重，重新按加权规则铺开。
       for (const wheel of project?.wheels || []) {
         if (wheel.part === '角色' && wheel.options?.some(option => String(option.id).endsWith('-join'))) {
@@ -639,12 +642,23 @@ const currentSlot = () => currentSentence()?.parts.find(p => p.id && !run.result
 function currentWheel() {
   return run.project.wheels.find(w => w.id === (run.project.mode === 'fill' ? currentSlot()?.wheel : run.node));
 }
-// 选项里的 TA 只是占位符，游玩时换成主角与关键人物的关系称呼，正文与盘面都不出现代称。
-const allyRelation = () => {
-  const ally = run?.project?.wheels?.find(wheel => wheel.field === 'ally');
-  return (ally && run.results[ally.id]?.label) || '';
+// 选项里的 TA 只是占位符，游玩时换成关键人物的称呼，正文与盘面都不出现代称。
+// 关系盘定下的渊源留在 allyOrigin，正文一律称「死对头」（或关系盘自带的称呼）。
+const allyWheel = () => run?.project?.wheels?.find(wheel => wheel.field === 'ally');
+const allyOrigin = () => {
+  const ally = allyWheel();
+  return ally ? run.results[ally.id]?.label || '' : '';
 };
-const named = text => text.replaceAll('TA', allyRelation() || '这位关键人物');
+const allyRelation = () => {
+  const ally = allyWheel();
+  return ally && run.results[ally.id] ? ally.alias || run.results[ally.id].label : '';
+};
+// 揭晓之后改叫真名，没揭晓时沿用关系称呼。
+const keyPerson = () => {
+  const reveal = run?.project?.wheels?.find(wheel => wheel.identityReveal);
+  return (reveal && run.results[reveal.id]?.label) || allyRelation();
+};
+const named = text => text.replaceAll('TA', keyPerson() || '这位关键人物');
 const currentOptions = w => w.options.map((o, i) => ({
   ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
 }));
@@ -1176,7 +1190,10 @@ function brief() {
   const recent = history().slice(p.mode === 'story' ? -6 : -4);
   const summary = run.log.filter(item => item.kind === 'summary' && item.stage).slice(-5).map(item => item.title + ' ' + item.text.slice(0, 40));
   const fields = p.wheels.filter(item => item.field && run.results[item.id]);
-  const ally = p.mode === 'story' ? p.wheels.find(item => item.fieldLabel === '关键人物' && run.results[item.id]) : null;
+  // 序章在死对头登场前不提此人，从第一学年起才写入关键人物信息。
+  const relation = p.mode === 'story' && stage !== '序章' ? allyRelation() : '';
+  const origin = relation ? allyOrigin() : '';
+  const person = p.mode === 'story' ? keyPerson() : '';
   const entries = run.entries.slice(-10).map(entry => entry.slice(0, 40));
   const info = {
     项目: p.name.slice(0, 40),
@@ -1187,8 +1204,11 @@ function brief() {
     ...(p.mode === 'story' ? fixedStoryContext(run.log) : {}),
     ...(stage ? { 当前阶段: stage + (w.theme ? ' · ' + w.theme : '') } : {}),
     ...(fields.length ? { 玩家身份: Object.fromEntries(fields.map(item => [item.fieldLabel, run.results[item.id].label])) } : {}),
-    ...(ally ? { 关键人物: run.results[ally.id].label + '（' + (relationScopes[run.results[ally.id].label]?.渊源 || '前文只按关系称呼') +
-      '；真名到第七学年才写出；提到此人时用关系称呼或已公布的姓名，不要用「TA」「对方」「那个人」之类的代称）' } : {}),
+    ...(relation ? { 关键人物: person === relation
+      ? '「' + relation + '」（' + (origin !== relation && relationScopes[origin]?.渊源
+        ? '真实渊源：' + origin + '——' + relationScopes[origin].渊源 : '前文只按关系称呼') +
+        '；主角一直认识此人，真名到第七学年才写出；提到此人时用「' + relation + '」或已公布的姓名，不要用「TA」「对方」「那个人」之类的代称）'
+      : person + '（原称「' + relation + '」；真名已在第七学年揭晓，直接用姓名，不要用「TA」「对方」「那个人」之类的代称）' } : {}),
     ...(summary.length ? { 阶段归档: summary } : {}),
     最近结果: recent.map(item => ((item.title || '旁白') + ' ' + item.text).slice(0, 50)),
     设定类型: [...new Set(p.wheels.map(item => item.title.trim().slice(0, 16)))].slice(0, 12),
@@ -1237,8 +1257,7 @@ function roundRequest(w, result, context, lastLine = '', stageChanged = false) {
   const seat = story && w.id.endsWith('-act') ? run.project.wheels.find(item => item.id === w.id.slice(0, -4)) : null;
   const seatLabel = seat && run.results[seat.id]?.label;
   // 角色盘抽到的是新出场的人，要和前文那位不写名字的关键人物区分开。
-  const ally = story ? run.project.wheels.find(item => item.fieldLabel === '关键人物' && run.results[item.id]) : null;
-  const allyLabel = ally ? run.results[ally.id].label : '';
+  const allyLabel = story ? keyPerson() : '';
   const input = { ...context, ...eventContext(w, result), 当前转盘: w.title, 本轮: (seatLabel ? seatLabel + ' · ' : '') + w.title + ' → ' + result,
     ...(seatLabel ? { 本轮角色: seatLabel } : {}),
     ...(allyLabel && w.part === '角色' ? { 角色说明: '「本轮」抽中的角色是本事件里的另一个人，和前文的关键人物「' +
@@ -1448,7 +1467,7 @@ function boostJoin(options) {
     return { ...option, weight };
   });
 }
-// 初始关系抽中的关键人物加入后续所有角色盘，让 TA 能在学年事件里真正出场。
+// 关键人物加入后续所有角色盘，让人能在学年事件里真正出场。
 function recruitAlly(label) {
   for (const item of run.project.wheels) {
     if (item.part !== '角色' || item.link || item.field || item.live) continue;
@@ -1464,7 +1483,7 @@ function commit() {
   const w = currentWheel();
   const { option, text, entries, generated, failed, request, reaction } = run.pending;
   run.results[w.id] = option;
-  if (w.link && option?.label) recruitAlly(option.label);
+  if (w.link && option?.label) recruitAlly(w.alias || option.label);
   run.rounds++;
   run.log.push({ kind: 'round', title: option.label, text: text || w.title, wheel: w.id, stage: w.stage, part: w.part,
     generated: Boolean(generated), failed, request, reaction });
@@ -1581,15 +1600,15 @@ function mysteryContext() {
   const reveal = run.project.wheels.find(wheel => wheel.reveal && wheel.field === 'truth');
   const identity = reveal && run.results[reveal.id]?.label;
   if (!identity) return null;
-  const ally = run.project.wheels.find(wheel => wheel.field === 'ally');
-  const relation = run.results[ally?.id]?.label;
+  const relation = allyRelation() || undefined;
+  const origin = relation ? allyOrigin() : '';
   const rounds = history();
   const revealedAt = rounds.findIndex(item => item.wheel === reveal.id);
   const clues = rounds.slice(0, revealedAt).filter(item => [item.title, item.text].some(text =>
     text && [identity, relation, '关键人物'].some(name => name && text.includes(name))));
   return {
     真实身份: identity.slice(0, 80),
-    ...(relation ? { 与主角的关系: relation.slice(0, 80) } : {}),
+    ...(relation ? { 与主角的关系: (origin && origin !== relation ? relation + '（真实渊源：' + origin + '）' : relation).slice(0, 80) } : {}),
     前期线索: [...new Set([...clues.slice(0, 2), ...clues.slice(-2)])]
       .map(item => (item.title + '：' + item.text).slice(0, 68)),
     学年经过: run.log.filter(item => item.kind === 'summary' && item.stage).slice(-8)
