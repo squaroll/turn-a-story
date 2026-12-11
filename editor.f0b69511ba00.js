@@ -1,18 +1,82 @@
-import { END, NEXT, id, wheel, equalWeights, parseTemplate, sentenceText, shortLabels, validate, narrationLimit, redirectStoryNode, migrateStoryIntros } from './core.c4898cbba9ac.js';
-import { wheelFromPreset } from './preset-library.5b30c8a81384.js';
-import { generate, projectPrompt, promptLimit, promptStages } from './ai.7710b12930f3.js';
+import { END, NEXT, id, wheel, equalWeights, parseTemplate, sentenceText, shortLabels, validate, narrationLimit, redirectStoryNode, migrateStoryIntros } from './core.c4e59306340f.js';
+import { wheelFromPreset } from './preset-library.c092267517f9.js';
+import { generate, projectPrompt, promptLimit, promptStages } from './ai.cbcf95820a81.js';
 import { h, button, quiet, field, toggle, input, select, segmented, modal, mount } from './ui.85179200235b.js';
 
 const modes = [['fill', '括号填空'], ['story', '故事续写'], ['setting', '设定更新']];
 const choices = w => (w?.options || []).map(o => [o.id, o.label]);
 const wheelChoices = (project, except) => project.wheels.filter(w => w.id !== except).map(w => [w.id, w.title]);
-const narrationTitle = note => '固定段落 · ' + note.text.trim().replace(/\s+/g, ' ').slice(0, 24);
+const summaryTitle = scope => scope === 'all' ? '全程总结' : '阶段小结';
+const narrationTitle = note => note.kind === 'summary' ? note.title || summaryTitle(note.scope)
+  : '固定段落 · ' + note.text.trim().replace(/\s+/g, ' ').slice(0, 24);
 const nodeChoices = (project, except) => [...wheelChoices(project, except),
   ...(project.narrations || []).filter(note => note.id !== except).map(note => [note.id, narrationTitle(note)])];
 const textArea = (value, update, attrs = {}) => h('textarea', { value, ...attrs, oninput: e => update(e.target.value) });
 const labelsValid = (value, min = 2, max = 50) => Array.isArray(value) && value.length >= min && value.length <= max &&
   value.every(t => typeof t === 'string' && t.trim() && Array.from(t).length <= 80) && new Set(value.map(t => t.trim())).size === value.length;
 const spacer = () => h('span', { class: 'grow' });
+
+export function designProjectDraft(result, mode) {
+  const { title, premise, wheels: rows } = result || {};
+  const fill = mode === 'fill';
+  const validText = (value, max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
+  if (!validText(title, 80) || !validText(premise, 400) || !Array.isArray(rows) || rows.length < 5 || rows.length > 12) {
+    throw Error('AI 项目需要标题、开场和 5–12 个转盘。');
+  }
+  if (rows.some(row => !validText(row?.title, 80) || !labelsValid(row.labels, 2, 8)) ||
+      new Set(rows.map(row => row.title.trim())).size !== rows.length) throw Error('AI 项目的盘名或选项无效。');
+  if (rows.some((row, index) => !Array.isArray(row.to) || row.to.length !== row.labels.length ||
+      row.to.some(target => !Number.isInteger(target) || target !== 0 && (target <= index + 1 || target > rows.length)))) {
+    throw Error('AI 项目的选项需要分别指向后面的转盘或结局。');
+  }
+  if (rows.filter(row => new Set(row.to).size > 1).length < 2) throw Error('AI 项目至少需要两个有不同去向的转盘，请重新生成。');
+
+  const wheels = rows.map(row => wheel(row.title.trim(), row.labels.map(label => label.trim())));
+  const draft = { mode, name: title.trim(), premise: premise.trim(), wheels, start: wheels[0].id,
+    narrations: [], sentences: [], template: '' };
+  if (fill) {
+    const sentences = rows.map(row => {
+      if (!validText(row.line, 240)) throw Error('每个填空盘都需要一句带括号的正文。');
+      const parsed = parseTemplate(row.line.trim());
+      if (parsed.length !== 1 || parsed[0].parts.filter(part => part.id).length !== 1) {
+        throw Error('每个填空盘的正文必须恰好有一个括号空。');
+      }
+      return parsed[0];
+    });
+    draft.template = rows.map(row => row.line.trim()).join('\n');
+    draft.sentences = sentences;
+    rows.forEach((row, index) => {
+      const sentence = sentences[index];
+      const slot = sentence.parts.find(part => part.id);
+      slot.wheel = wheels[index].id;
+      sentence.summary = index > 0 && row.summary === true;
+      const targets = row.to.map(target => sentences[target - 1]?.id || END);
+      sentence.next = targets[0];
+      if (new Set(targets).size > 1) {
+        sentence.branch = slot.id;
+        sentence.targets = Object.fromEntries(wheels[index].options.map((option, i) => [option.id, targets[i]]));
+      }
+    });
+  } else {
+    rows.forEach((row, index) => {
+      const w = wheels[index];
+      w.stage = typeof row.stage === 'string' ? row.stage.trim().slice(0, 40) : '';
+      w.summary = index > 0 && row.summary === true;
+      w.part = row.role === 'result' ? '结果' : row.role === 'ending' ? '结局' : '';
+      w.live = row.live === true || Boolean(w.part);
+      w.quiet = mode === 'story' && row.quiet === true;
+      if (mode === 'setting') w.fieldLabel = w.title;
+      if (mode === 'story' && validText(row.intro, narrationLimit)) w.intro = row.intro.trim();
+      w.options.forEach((option, i) => { option.to = wheels[row.to[i] - 1]?.id || END; });
+    });
+    migrateStoryIntros(draft);
+  }
+  const error = validate(draft);
+  if (error) throw Error('AI 项目需要调整路线：' + error);
+  const routes = rows.map((row, index) => row.title + (row.summary === true && index > 0 ? ' · 阶段小结' : '') + '\n' +
+    row.labels.map((label, i) => '  ' + label + ' → ' + (rows[row.to[i] - 1]?.title || '结局')).join('\n'));
+  return { draft, preview: [draft.name, draft.premise, ...routes].join('\n\n') };
+}
 
 export function editProject(project, { creating, save, offerKey, getPresets, onClose }) {
   const root = h('div', { class: 'editor' });
@@ -51,7 +115,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     try {
       await task();
     } catch (error) {
-      if (box.el.open && (error.code === 'shared_quota' || error.code === 'invalid_key')) offerKey();
+      if (box.el.open && ['shared_quota', 'invalid_key', 'unavailable'].includes(error.code)) offerKey();
       note = error.message;
       noteIsError = true;
     } finally {
@@ -120,11 +184,14 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     render();
   }
 
-  function narrationModal(existing) {
-    const note = existing ? { ...existing } : { id: id(), text: '', next: project.start || END };
-    const targets = [...nodeChoices(project, note.id), [END, '结局']];
-    const limit = Math.max(narrationLimit, existing?.text.length || 0);
-    openView(() => existing ? '编辑固定段落' : '插入固定段落', () => {
+  function narrationModal(existing, kind = 'narration', scope = 'stage') {
+    const summary = (existing?.kind || kind) === 'summary';
+    const note = existing ? { ...existing } : { id: id(), kind, ...(summary ? { scope } : {}),
+      text: '', title: '', next: summary ? END : project.start || END };
+    const targets = [...nodeChoices(project, note.id).filter(([key]) => !summary || key !== project.start), [END, '结局']];
+    const limit = Math.max(narrationLimit, existing?.text?.length || 0);
+    openView(() => summary ? (existing ? '编辑小结环节' : '添加小结环节')
+      : (existing ? '编辑固定段落' : '插入固定段落'), () => {
       const saveNote = button(existing ? '完成' : '插入', () => {
         if (existing) Object.assign(existing, note);
         else {
@@ -134,17 +201,23 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         }
         view.close();
         render();
-      }, true, !note.text.trim());
+      }, true, !summary && !note.text.trim());
       return {
-        body: [field('正文', textArea(note.text, value => {
+        body: [summary ? [
+          field('环节类型', select([['stage', '阶段小结'], ['all', '全程总结']], note.scope || 'stage',
+            value => { note.scope = value; view.draw(); }, '环节类型')),
+          field('环节名称', input(note.title || '', value => { note.title = value.trim(); },
+            { maxlength: 40, placeholder: summaryTitle(note.scope) })),
+        ] : field('正文', textArea(note.text, value => {
           note.text = value;
           saveNote.disabled = !value.trim();
         }, { rows: 5, maxlength: limit, required: '' })),
-        field(existing ? '播完后前往' : '插入到以下内容之前',
-          select(targets, note.next, value => { note.next = value; }, existing ? '段落后继' : '插入位置')),
-        h('p', { class: 'muted' }, existing ? '走到这个段落时会原样显示，并作为后续 AI 的剧情前提。'
+        field(existing ? '完成后前往' : '插入到以下内容之前',
+          select(targets, note.next, value => { note.next = value; }, existing ? '环节后继' : '插入位置')),
+        h('p', { class: 'muted' }, summary ? '走到这里时回顾已经发生的事，然后继续当前路线。'
+          : existing ? '走到这个段落时会原样显示，并作为后续 AI 的剧情前提。'
           : '所有通往所选位置的路线都会先经过这段正文。也可以在转盘选项的后继中指定固定段落。')],
-        foot: [existing ? quiet('移除段落', () => {
+        foot: [existing ? quiet(summary ? '移除环节' : '移除段落', () => {
           project.narrations = project.narrations.filter(item => item !== existing);
           redirectStoryNode(project, existing.id, existing.next);
           view.close();
@@ -181,18 +254,18 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   };
   const sentenceMeta = s => {
     const slots = s.parts.filter(p => p.id);
-    if (!slots.length) return '无填空';
     const unbound = slots.filter(p => !p.wheel).length;
-    return [unbound ? unbound + ' 处未绑定' : slots.length + ' 处填空', s.branch ? '有分支' : ''].filter(Boolean).join(' · ');
+    return [unbound ? unbound + ' 处未绑定' : slots.length ? slots.length + ' 处填空' : '无填空',
+      s.branch ? '有分支' : '', s.summary ? summaryTitle(s.summaryScope) : ''].filter(Boolean).join(' · ');
   };
   const candidateBlock = match => candidate && match(candidate) ? h('div', { class: 'group' },
     h('h3', {}, '生成预览'),
     h('p', { class: 'preview' }, candidate.preview),
     candidate.kind === 'project' && project.narrations?.length
-      ? h('p', { class: 'muted' }, '替换项目流程会移除现有的转盘和固定段落。') : null,
+      ? h('p', { class: 'muted' }, '应用生成内容会替换现有的转盘和流程环节。') : null,
     h('div', { class: 'actions' },
       button(candidate.kind === 'project' && project.narrations?.length ? '替换项目流程' : '应用预览',
-        () => { useCandidate(); view?.close(); }, true, pending),
+        () => { if (useCandidate() !== false) view?.close(); }, true, pending),
       asyncButton('重新生成', () => ask(candidate.kind, candidate.w)))) : null;
 
   function wheelModal(w) {
@@ -291,12 +364,32 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   function addNodeModal() {
     openView(() => '添加', () => ({
       body: [
-        h('p', { class: 'muted' }, '在当前项目的走向里新增一个转盘，或插入一段不参与抽取的固定段落。'),
         h('div', { class: 'actions' },
           button('新增转盘', addWheelModal, true),
-          button('新增固定段落', () => narrationModal())),
+          project.mode === 'story' ? button('新增固定段落', () => narrationModal()) : null,
+          ...['stage', 'all'].map(scope => button('添加' + summaryTitle(scope),
+            () => project.mode === 'fill' ? fillSummaryModal(scope) : narrationModal(undefined, 'summary', scope),
+            false, project.mode === 'fill' && project.sentences.length < 2))),
       ],
       foot: [spacer(), button('关闭', () => view.close())],
+    }));
+  }
+  function fillSummaryModal(scope) {
+    const sentences = project.sentences.slice(1);
+    let target = sentences.find(sentence => !sentence.summary)?.id || sentences[0]?.id;
+    openView(() => '添加' + summaryTitle(scope), () => ({
+      body: [field('在哪句之前小结', select(sentences.map(sentence =>
+        [sentence.id, (sentence.summary ? '已添加 · ' : '') + sentenceText(sentence).slice(0, 40)]),
+      target, value => { target = value; }, '小结位置'))],
+      foot: [spacer(), button('添加', () => {
+        const sentence = sentences.find(item => item.id === target);
+        if (sentence) {
+          sentence.summary = true;
+          sentence.summaryScope = scope;
+        }
+        view.close();
+        render();
+      }, true, !target)],
     }));
   }
   function aiModal() {
@@ -305,7 +398,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         field('想生成什么', input(keywords, value => { keywords = value; }, { maxlength: 400, placeholder: '例如，一场在海底进行的面试' })),
         h('div', { class: 'actions' },
           asyncButton('生成单盘', () => ask('wheel')),
-          asyncButton('生成分支项目', () => ask('project')),
+          asyncButton('创作整个项目', () => ask('project')),
           project.mode === 'fill' ? asyncButton('生成填空模板', () => ask('template')) : null),
         candidateBlock(() => true),
         statusLine(),
@@ -341,7 +434,11 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
             }, '选项的后继句')))) : null,
           field('默认后继', select([[NEXT, '顺序下一句'], [END, '结局'], ...project.sentences.filter(item => item !== s).map(item => [item.id, sentenceText(item).slice(0, 45)])],
             s.next || NEXT, value => { s.next = value === NEXT ? undefined : value; }, '默认后继')),
-          i > 0 ? toggle('进入这句前生成阶段小结', '走到这句时先回顾已经发生的事', s.summary, value => { s.summary = value; }) : null,
+          i > 0 ? field('进入这句前的环节', select([['', '无'], ['stage', '阶段小结'], ['all', '全程总结']],
+            s.summary ? s.summaryScope || 'stage' : '', value => {
+              s.summary = Boolean(value);
+              s.summaryScope = value || undefined;
+            }, '进入这句前的环节')) : null,
         ],
         foot: done(),
       };
@@ -377,7 +474,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         已有转盘: [...new Set(project.wheels.map(item => item.title.trim().slice(0, 16)))].slice(0, 12),
       };
       if (kind === 'wheel') {
-        const count = w && mode !== 'fill' && new Set(w.options.map(option => option.to)).size > 1 ? w.options.length : 0;
+        const count = w && wheelBranches(w) ? w.options.length : 0;
         const requirement = count ? `恰好 ${count} 个不同选项，与现有选项按位置对应。` : '4–10 个不同选项。';
         const result = await generate('designWheel', { ...context, 要求: '输出 {"title":"盘名","labels":["选项"]}，' + requirement }, true, undefined, {}, project);
         if (!labelsValid(result?.labels, 2, count || 12)) throw Error('AI 返回的选项无效。');
@@ -389,96 +486,63 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         if (typeof result?.template !== 'string' || result.template.length > 1200 || !parseTemplate(result.template).some(s => s.parts.some(p => p.id))) throw Error('AI 返回的模板无效。');
         candidate = { preview: result.template, kind };
       } else {
-        const schema = mode === 'fill'
-          ? '{"title":"标题","premise":"开场","wheels":[{"title":"盘名","labels":["选项"],"line":"一句带一个（空）的正文"}]}'
-          : '{"title":"标题","premise":"开场","wheels":[{"title":"盘名","labels":["选项"]}]}';
-        const structure = mode === 'fill'
-          ? '恰好 4 个盘。盘1是有立场差异的选择盘，4 或 6 个选项，前一半选项进入左线、后一半进入右线；盘2、盘3是两条路线上各自的遭遇（谁挡路、要付出什么、发现什么）；盘4是汇合后的结果，要吸收两条支线留下的既成事实。每个盘配一句 line，恰好一个中文圆括号空，空里放下该盘任一选项都通顺；四句按顺序连成一个连续场景。'
-          : mode === 'story'
-            ? '恰好 4 个盘。盘1是事件起因（异常、邀请或机会），4 或 6 个选项，前一半进入左线、后一半进入右线；盘2、盘3是两条应对路线上的遭遇（关键角色、代价、秘密）；盘4是汇合后的事件结果，给 3–5 个方向不同的备用选项，真正的结果由游戏里的 AI 现场生成。'
-            : '恰好 4 个盘，线性推进同一个人：盘1出身或年代，盘2天赋或性格，盘3关键际遇或转折，盘4最后的结局画面。盘4给 3–5 个方向不同的备用结局，真正的结局由游戏里的 AI 现场生成。四个盘都是设定维度，不设分支。';
-        const result = await generate('designProject', { ...context, 结构: structure,
-          要求: '输出 ' + schema + '。严格只含给定字段；转盘标题不要带「盘1」「左线」这类编号或路线标记；标题不超过 40 字，premise 2–3 句、不超过 200 字，四个转盘标题互不重复。' }, true, undefined, {}, project);
-        const limit = mode === 'fill' ? 6 : 8;
-        if (typeof result?.title !== 'string' || !result.title.trim() || result.title.length > 80 || typeof result.premise !== 'string' || result.premise.length > 400 || !Array.isArray(result.wheels) ||
-          result.wheels.length !== 4 || new Set(result.wheels.map(item => String(item?.title || '').trim())).size !== 4 ||
-          result.wheels.some(item => typeof item?.title !== 'string' || !item.title.trim() || item.title.length > 80 || !labelsValid(item.labels, 2, limit))) throw Error('AI 返回的项目无效。');
-        if (mode === 'fill' && result.wheels.some(item => {
-          if (typeof item.line !== 'string' || item.line.length > 240) return true;
-          const sentences = parseTemplate(item.line);
-          return sentences.length !== 1 || sentences[0].parts.filter(part => part.id).length !== 1;
-        })) throw Error('AI 返回的填空项目须为每盘提供一句只有一个空的正文。');
-        candidate = { preview: result.title + '\n' + result.premise + '\n' + result.wheels.map(item => item.title + ' · ' + item.labels.join('、')).join('\n'), kind, result };
+        const options = mode === 'fill'
+          ? '每盘加 line，写一句带恰好一个中文圆括号空的正文，任一选项放进去都通顺。可设 summary: true 在该句前小结。'
+          : '可用 stage 标记阶段、summary: true 进入前小结、live: true 实时生成选项。结果盘填 role: "result"，末尾结局盘填 role: "ending"；两者都要给备用选项。' +
+            (mode === 'story' ? '可用 intro 写盘前固定段落，用 quiet: true 让纯铺垫盘停盘不写正文。' : '');
+        const { 已有转盘, ...projectContext } = context;
+        const result = await generate('designProject', { ...projectContext,
+          要求: '输出 {"title":"项目标题","premise":"开场","wheels":[{"title":"盘名","labels":["选项"],"to":[2,3]}]}。' + options,
+        }, true, 5200, {}, project);
+        candidate = { kind, ...designProjectDraft(result, mode) };
       }
       note = '生成完成，可应用或重试。';
       noteIsError = false;
     });
   }
+  function wheelBranches(w) {
+    return project.mode === 'fill' ? project.sentences.some(s => s.parts.some(p => p.id === s.branch && p.wheel === w.id))
+      : new Set(w.options.map(option => option.to)).size > 1;
+  }
   function useCandidate() {
-    const { kind, w, labels, preview, result, title } = candidate;
+    const { kind, w, labels, preview, draft, title } = candidate;
     candidate = null;
     if (kind === 'wheel') {
       if (!w) add(wheel((title || keywords).trim().slice(0, 80) || 'AI 转盘', labels));
       else {
         const destinations = new Set(w.options.map(option => option.to));
-        if (project.mode !== 'fill' && destinations.size > 1 && labels.length !== w.options.length) {
+        if (wheelBranches(w) && labels.length !== w.options.length) {
           return show(`这个转盘有分支。请保留 ${w.options.length} 个选项，再应用生成内容。`, true);
         }
         const optionIds = new Set(w.options.map(o => o.id));
         for (const item of project.wheels) item.rules = item.rules.filter(r => !r.when.some(c => optionIds.has(c.option)));
-        for (const s of project.sentences) for (const key of optionIds) delete s.targets[key];
         const previous = w.options;
         w.options = wheel(w.title, labels).options.map((option, index) => ({
           ...option, to: destinations.size === 1 ? previous[0].to : previous[index]?.to || END,
         }));
         w.rules = [];
+        for (const s of project.sentences) previous.forEach((option, i) => {
+          if (!Object.hasOwn(s.targets, option.id)) return;
+          if (w.options[i]) s.targets[w.options[i].id] = s.targets[option.id];
+          delete s.targets[option.id];
+        });
         shortLabels(w);
       }
     } else if (kind === 'template') {
       project.template = preview;
       applyTemplate();
     } else {
-      if (!project.premise) project.premise = result.premise;
-      if (!project.name.trim()) project.name = result.title.trim().slice(0, 80);
+      if (draft.mode !== project.mode) {
+        show('项目类型已改变，请重新生成。', true);
+        return false;
+      }
+      const { name, premise, ...flow } = draft;
+      if (!project.premise) project.premise = premise;
+      if (!project.name.trim()) project.name = name;
       delete project.autoAssign;
       delete project.fieldUpdates;
-      project.narrations = [];
-      project.wheels = result.wheels.map(item => wheel(item.title, item.labels));
-      const [first, left, right, final] = project.wheels;
-      project.start = first.id;
-      // 选项前一半走左线、后一半走右线，比奇偶交替更容易让 AI 写出两条完整的路线。
-      const half = Math.ceil(first.options.length / 2);
-      first.options.forEach((o, i) => { o.to = i < half ? left.id : right.id; });
-      for (const item of [left, right]) item.options.forEach(o => { o.to = final.id; });
-      if (project.mode === 'fill') {
-        project.template = result.wheels.map(item => item.line.trim()).join('\n');
-        project.sentences = parseTemplate(project.template);
-        const [a, b, , d] = project.sentences;
-        project.sentences.forEach((s, i) => {
-          const slot = s.parts.find(part => part.id);
-          if (slot) slot.wheel = project.wheels[i].id;
-        });
-        const aSlot = a.parts.find(part => part.id);
-        const bSlot = b.parts.find(part => part.id);
-        a.branch = aSlot.id;
-        a.targets = Object.fromEntries(first.options.map((o, i) => [o.id, project.sentences[i < half ? 1 : 2].id]));
-        b.branch = bSlot.id;
-        b.targets = Object.fromEntries(left.options.map(o => [o.id, d.id]));
-        dirtyTemplate = false;
-      } else if (project.mode === 'story') {
-        // 结果盘留给游戏里的 AI 现场生成，预制选项只作备用。
-        final.live = true;
-        final.part = '结果';
-      } else {
-        // 设定模式线性推进，不走分支。
-        project.wheels.forEach((item, index) => {
-          const next = project.wheels[index + 1];
-          item.options.forEach(o => { o.to = next ? next.id : END; });
-          item.fieldLabel = item.title;
-        });
-        final.live = true;
-        final.part = '结局';
-      }
+      Object.assign(project, flow);
+      dirtyTemplate = false;
     }
     note = '';
     render();
@@ -653,8 +717,8 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   },
     h('span', { class: 'drag-grip', 'aria-hidden': 'true', title: '拖动调整位置' }, '≡'),
     h('button', { type: 'button', class: 'row-button', onclick: () => narrationModal(note) },
-      h('span', { class: 'title' }, note.text.trim() || '（空段落）'),
-      h('span', { class: 'meta' }, '固定段落 · 下一步：' + nodeLabel(note.next)),
+      h('span', { class: 'title' }, note.kind === 'summary' ? narrationTitle(note) : note.text.trim() || '（空段落）'),
+      h('span', { class: 'meta' }, (note.kind === 'summary' ? '小结环节' : '固定段落') + ' · 下一步：' + nodeLabel(note.next)),
       h('span', { class: 'enter' }, '编辑')),
     h('span', { class: 'move-buttons' },
       quiet('↑', () => moveNoteStep(note, rows, at, -1), { 'aria-label': '上移固定段落', title: '上移', disabled: at === 0 }),
@@ -678,8 +742,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         h('section', { class: 'block' },
           h('div', { class: 'block-head' }, h('h2', {}, '转盘与走向'), h('div', { class: 'actions' },
             button('AI 创作', aiModal, false, pending),
-            project.mode === 'story' ? button('添加', addNodeModal, false, pending)
-              : button('添加转盘', addWheelModal, false, pending))),
+            button('添加', addNodeModal, false, pending))),
           project.mode === 'fill' ? null : field('起始节点', select(nodeChoices(project), project.start, value => { project.start = value; }, '起始节点')),
           (() => {
             const rows = project.mode === 'fill' ? project.wheels.map(wheel => ({ kind: 'wheel', wheel })) : flowRows();

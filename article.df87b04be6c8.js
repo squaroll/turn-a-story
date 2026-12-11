@@ -1,4 +1,4 @@
-import { generate } from './ai.7710b12930f3.js';
+import { generate } from './ai.cbcf95820a81.js';
 
 export function splitArticle(text) {
   const chunks = [];

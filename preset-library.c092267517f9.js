@@ -1,6 +1,6 @@
-import { colors, equalWeights, id, presets, wheel, wheelOptionsError } from './core.c4898cbba9ac.js';
+import { colors, equalWeights, id, presets, wheel, wheelOptionsError } from './core.c4e59306340f.js';
 import { drawWheelArtwork } from './wheel-art.c2d709bf5ac9.js';
-import { generate } from './ai.7710b12930f3.js';
+import { generate } from './ai.cbcf95820a81.js';
 import { h, button, quiet, field, input, modal, mount } from './ui.85179200235b.js';
 
 const builtinIds = ['builtin-mbti', 'builtin-dice', 'builtin-weather', 'builtin-role', 'builtin-job', 'builtin-event',
