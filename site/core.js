@@ -18,8 +18,10 @@ export function wheel(title, labels) {
 }
 
 export function shortLabels(w) {
-  if (!w.shortLabel) return;
-  for (const option of w.options) option.shortLabel = option.label.includes('·') ? option.label.split('·').at(-1) : option.label;
+  for (const option of w.options) {
+    if (w.shortLabel) option.shortLabel = option.label.includes('·') ? option.label.split('·').at(-1) : option.label;
+    else delete option.shortLabel;
+  }
 }
 
 export const presets = [
@@ -132,6 +134,7 @@ export function validate(project) {
   const nodes = fill ? project.sentences : [...project.wheels, ...notes];
   if (fill && (!nodes.length || !nodes.some(s => s.parts.some(p => p.id)))) return '请添加至少一个括号填空。';
   if (fill) for (const s of nodes) {
+    if (s.kind !== 'summary' && !s.parts.length) return '请填写空白文本环节的正文。';
     if (s.parts.some(p => p.id && !wheels.has(p.wheel))) return '请为每个括号绑定转盘。';
     const slot = s.parts.find(p => p.id === s.branch);
     if (s.branch && !slot || Object.keys(s.targets).some(key => !wheels.get(slot?.wheel)?.options.some(o => o.id === key))) return '某句有失效的分支选项。';
@@ -142,8 +145,11 @@ export function validate(project) {
   const visited = new Set();
   function visit(key) {
     if (key === END) return '';
-    if (!map.has(key)) return '有跳转指向不存在的节点。';
-    if (visiting.has(key)) return '路线有循环，请调整后继。';
+    if (!map.has(key)) return '找不到跳转目标（' + key + '）。';
+    if (visiting.has(key)) {
+      const { n } = map.get(key);
+      return '「' + (n.title || n.text || (fill ? sentenceText(n) : '小结')) + '」的走向形成了循环。';
+    }
     if (visited.has(key)) return '';
     const { n, i } = map.get(key);
     visiting.add(key);
@@ -153,7 +159,8 @@ export function validate(project) {
       : n.options ? n.options.map(o => o.to) : [n.next || END];
     for (const to of new Set(exits)) {
       const error = visit(to);
-      if (error) return error;
+      if (error) return map.has(to) ? error
+        : '「' + (n.title || n.text || (fill ? sentenceText(n) : '小结')) + '」' + error;
     }
     visiting.delete(key);
     visited.add(key);
@@ -213,6 +220,15 @@ export function exclusions(wheel, results, wheels = []) {
     for (const option of wheel.options) if (taken.has(option.label)) banned.add(option.id);
   }
   return banned;
+}
+
+export function factionExclusions(wheel, factions, limits) {
+  const faction = wheel.castFaction;
+  const capacity = limits && Object.hasOwn(limits, faction) ? limits[faction] : 0;
+  if (!faction || !capacity) return [];
+  const full = Object.values(factions).filter(group => group === faction).length >= capacity;
+  return wheel.options.filter(option => Object.hasOwn(factions, option.label)
+    ? factions[option.label] !== faction : full).map(option => option.id);
 }
 
 export function palette(count) {

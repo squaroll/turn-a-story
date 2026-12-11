@@ -1,20 +1,23 @@
-import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit, equalWeights } from './core.js';
+import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, factionExclusions, validate, migrateStoryIntros, narrationLimit, equalWeights } from './core.js';
 import { drawWheelArtwork } from './wheel-art.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.js';
-import { examples, fillCastPools, repairSchoolEventRoutes } from './examples.js';
-import { revealPools, relationScopes, keyRelation } from './example-data.js';
+import { projects as presets } from './projects-data.js';
 import { openShareCard, shareText } from './share.js';
 import { polishArticle } from './article.js';
 import { editProject } from './editor.js';
-import { generate, configured, aiChannel, setAIChannel, proxyConfigured, testDeepSeek } from './ai.js';
+import { generate, initializePrompts, configured, aiChannel, setAIChannel, proxyConfigured, testDeepSeek } from './ai.js';
 import { h, button, quiet, modal, mount, field, select, toggle, segmented } from './ui.js';
 import { audioDefaults, speechRateMax, configureAudio, unlockAudio, playSound, playTicks, speakText, stopAudio } from './audio.js';
 
 const app = document.querySelector('#app');
 const settingsButton = document.querySelector('#settings-button');
 const projectsLink = document.querySelector('#projects-link');
-const demos = examples();
-demos.forEach(migrateStoryIntros);
+const presetIds = new Set(presets.map(project => project.id));
+function normalizeProject(project) {
+  if (!project) return;
+  migrateStoryIntros(project);
+  initializePrompts(project);
+}
 const key = 'turn-a-story-v1';
 const modeNames = { story: '故事续写', setting: '设定更新' };
 let storageError = '';
@@ -23,39 +26,23 @@ try {
   const stored = JSON.parse(localStorage.getItem(key));
   if (stored?.projects && stored?.runs) {
     data = { ...data, ...stored, settings: { undo: false, polish: false, ...stored.settings } };
-    Object.values(data.projects).forEach(migrateStoryIntros);
-    const school = demos.find(project => project.id === 'demo-story');
-    repairSchoolEventRoutes(data.projects[school.id], school);
-    upgradeSchoolReveal(data.projects[school.id], school);
-    delete data.settings.motion;
-    for (const project of [...Object.values(data.projects), ...Object.values(data.runs).map(saved => saved.project)]) {
-      if (project?.settings) delete project.settings.motion;
-      if (project) delete project.approvedText;
-      // 旧副本/旧存档没有阶段背景与结局文风，从同名预制项目补齐。
-      const demo = project && demos.find(item => item.id === project.id);
-      if (demo?.stageBackgrounds) project.stageBackgrounds = demo.stageBackgrounds;
-      if (demo?.finalTone && !project.finalTone) project.finalTone = demo.finalTone;
-      // 旧副本/旧存档的关系盘还没绑定「死对头」称呼，补上，正文一律用这个称呼。
-      const ally = project?.wheels?.find(wheel => wheel.field === 'ally');
-      if (ally && !ally.alias) ally.alias = keyRelation;
-      // 旧存档里的关键人物还是均等权重，重新按加权规则铺开。
-      for (const wheel of project?.wheels || []) {
-        if (wheel.part === '角色' && wheel.options?.some(option => String(option.id).endsWith('-join'))) {
-          wheel.options = boostJoin(wheel.options);
-        }
+    for (const project of Object.values(data.projects)) {
+      normalizeProject(project);
+      if (!presetIds.has(project.id)) continue;
+      const originalId = project.id;
+      delete data.projects[originalId];
+      project.id = id();
+      project.name += ' 副本';
+      delete project.builtin;
+      data.projects[project.id] = project;
+      const saved = data.runs[originalId];
+      if (saved) {
+        delete data.runs[originalId];
+        saved.project.id = project.id;
+        data.runs[project.id] = saved;
       }
     }
-    for (const saved of Object.values(data.runs)) {
-      if (saved.settings) delete saved.settings.motion;
-      repairSchoolEventRun(saved, school);
-      if (!saved.results?.['ally-reveal'] && !(saved.node === 'ally-reveal' && saved.pending) &&
-          upgradeSchoolReveal(saved.project, school)) {
-        delete saved.live?.['ally-reveal'];
-      }
-      if (saved.project?.finalTone === '判词' && saved.final && saved.finalGenerated !== false) {
-        saved.final = formatVerdict(saved.final);
-      }
-    }
+    for (const saved of Object.values(data.runs)) normalizeProject(saved.project);
   }
 } catch {
   storageError = '本地存档不可读。本次可继续游玩。';
@@ -63,60 +50,6 @@ try {
 data.audio = { ...audioDefaults, ...data.audio };
 configureAudio(data.audio);
 
-function upgradeSchoolReveal(project, school) {
-  if (project?.id !== school.id) return false;
-  const existing = project.wheels.find(wheel => wheel.id === 'ally-reveal');
-  const current = school.wheels.find(wheel => wheel.identityReveal);
-  if (!existing || !current) return false;
-  // 玩家改过这个盘（标题既不是旧预制名也不是新预制名）就保留原样。
-  if (existing.identityReveal && existing.title !== 'TA的真身' && existing.title !== current.title) return false;
-  const unchanged = existing.identityReveal && existing.title === current.title &&
-    existing.options.length === current.options.length &&
-    existing.options.every((option, index) => option.label === current.options[index]?.label);
-  if (unchanged) return false;
-  Object.assign(existing, {
-    identityReveal: true, live: true, shortLabel: false,
-    title: current.title, options: structuredClone(current.options),
-  });
-  return true;
-}
-
-function repairSchoolEventRun(saved, school) {
-  const route = repairSchoolEventRoutes(saved.project, school);
-  if (!route) return;
-  const { wheels, afterNotes } = route;
-  const last = saved.log?.findLast(item => item.kind === 'round');
-  const wheel = wheels.get(last?.wheel);
-  const committed = saved.results?.[wheel?.id];
-  const option = committed && wheel.options.find(item => item.id === committed.id);
-  if (wheel?.year && wheel.part !== '结果' && option && (committed.to !== option.to || saved.node === END)) {
-    const skipped = !saved.pending && (saved.node === END || afterNotes(saved.node) === afterNotes(committed.to));
-    if (skipped && afterNotes(saved.node) !== afterNotes(option.to)) {
-      saved.node = option.to;
-      saved.final = '';
-      delete saved.finalRequest;
-      delete saved.finalGenerated;
-      delete saved.finalReaction;
-      delete saved.article;
-      saved.summaryError = false;
-    }
-    committed.to = option.to;
-  }
-  if (saved.pending) {
-    const next = wheels.get(saved.node)?.options.find(item => item.id === saved.pending.option?.id);
-    if (next) saved.pending.option.to = next.to;
-  }
-}
-// 早期存档把后来加入的关键人物写成 END，会让一局中途结束；载入时改回本盘原有后继。
-for (const saved of Object.values(data.runs)) {
-  for (const wheel of saved?.project?.wheels || []) {
-    const next = wheel.options?.find(option => !String(option.id).endsWith('-join'))?.to;
-    if (!next || next === END) continue;
-    for (const option of wheel.options) {
-      if (String(option.id).endsWith('-join') && option.to === END) option.to = next;
-    }
-  }
-}
 let settingsBox;
 let presetBox;
 let articleBox;
@@ -137,6 +70,7 @@ let playView;
 
 function resetPlayView() {
   playView?.wheelObserver.disconnect();
+  playView?.sizeObserver.disconnect();
   playView = undefined;
   wheelArtwork.clear();
 }
@@ -149,12 +83,12 @@ function persist() {
   }
 }
 function projectFor(projectId) {
-  return data.projects[projectId] || demos.find(p => p.id === projectId);
+  return presets.find(project => project.id === projectId) || data.projects[projectId];
 }
 function newRun(project, opts = {}) {
   return {
     id: id(), project: structuredClone(project), node: project.mode === 'fill' ? project.sentences[0].id : project.start,
-    castPools: fillCastPools(project),
+    factions: {},
     settings: { ...data.settings, ...project.settings, ...opts }, results: {}, live: {}, palette: {}, log: [], rounds: 0,
     pending: null, sentence: null, entries: [], blocked: false, final: '', summaryError: false,
   };
@@ -200,13 +134,15 @@ function route() {
     run = undefined;
     showProjects();
     const original = projectFor(target);
+    if (page === 'edit' && presetIds.has(target)) { location.hash = '#/projects'; return; }
     if (!original && (page !== 'edit' || target !== 'new')) return;
     const project = original ? structuredClone(original) : newProject();
+    normalizeProject(project);
     project.settings = { ...data.settings, ...project.settings };
     if (original && page === 'copy') {
       project.id = id();
       project.name += ' 副本';
-      project.builtin = false;
+      delete project.builtin;
     }
     const hash = location.hash;
     editor = editProject(project, {
@@ -215,6 +151,7 @@ function route() {
       offerKey: openSettings,
       onClose: () => { if (location.hash === hash) location.hash = '#/projects'; },
       save: value => {
+        if (presetIds.has(value.id)) return;
         data.projects[value.id] = value;
         persist();
         location.hash = '#/projects';
@@ -224,8 +161,7 @@ function route() {
     app.replaceChildren();
     const project = projectFor(target);
     run = data.runs[project.id];
-    if (!run || (!run.rounds && !run.pending && projectChanged()) ||
-        (project.id.startsWith('demo-') && !run.project.settings && project.settings)) return start(project);
+    if (!run || (!run.rounds && !run.pending && projectChanged())) return start(project);
     play();
     void prepare();
   } else {
@@ -237,14 +173,13 @@ function projectChanged() {
   return JSON.stringify(run.project) !== JSON.stringify(projectFor(run.project.id));
 }
 function showProjects() {
-  const presets = new Set(demos.map(p => p.id));
-  const all = [...demos.map(p => projectFor(p.id)), ...Object.values(data.projects).filter(p => !presets.has(p.id))];
+  const all = [...presets, ...Object.values(data.projects)];
   mount(app,
     h('header', { class: 'list-head' }, h('h1', {}, '项目'), h('div', { class: 'actions' },
       button('预制转盘', managePresets),
       h('a', { class: 'button primary', href: '#/edit/new' }, '＋ 新建项目'))),
     h('ul', { class: 'project-grid' }, all.map(p => {
-      const demo = presets.has(p.id);
+      const demo = presetIds.has(p.id);
       const saved = data.runs[p.id];
       const meta = [modeNames[p.mode], demo && '预制项目'].filter(Boolean).join(' · ');
       return h('li', { class: 'project-card', 'data-mode': p.mode },
@@ -256,7 +191,7 @@ function showProjects() {
           h('a', { class: 'button primary small', href: '#/play/' + p.id },
             saved?.node === END ? '查看结局' : saved ? '继续' : '开始'),
           saved ? button('重开', () => reopenProject(p)) : null,
-          h('a', { class: 'button small', href: '#/edit/' + p.id }, '修改'),
+          demo ? null : h('a', { class: 'button small', href: '#/edit/' + p.id }, '修改'),
           h('a', { class: 'button small', href: '#/copy/' + p.id }, '复制'),
           demo ? null : quiet('删除', () => deleteProject(p), { class: 'ghost danger small' })));
     })),
@@ -299,7 +234,7 @@ function reopenProject(project) {
 }
 
 function deleteProject(project) {
-  if (demos.some(p => p.id === project.id)) return;
+  if (presetIds.has(project.id)) return;
   const box = modal({
     title: '删除项目',
     body: [h('p', {}, '删除「' + project.name + '」及其本地游玩进度？')],
@@ -643,9 +578,8 @@ const currentSlot = () => currentSentence()?.parts.find(p => p.id && !run.result
 function currentWheel() {
   return run.project.wheels.find(w => w.id === (run.project.mode === 'fill' ? currentSlot()?.wheel : run.node));
 }
-// 选项里的 TA 只是占位符，游玩时换成关键人物的称呼，正文与盘面都不出现代称。
-// 关系盘定下的渊源留在 allyOrigin，正文一律称「死对头」（或关系盘自带的称呼）。
-const allyWheel = () => run?.project?.wheels?.find(wheel => wheel.field === 'ally');
+const allyWheel = () => run?.project?.wheels?.find(wheel => !wheel.identityReveal &&
+  (wheel.recruitTargets?.length || wheel.alias || wheel.link));
 const allyOrigin = () => {
   const ally = allyWheel();
   return ally ? run.results[ally.id]?.label || '' : '';
@@ -659,7 +593,7 @@ const keyPerson = () => {
   const reveal = run?.project?.wheels?.find(wheel => wheel.identityReveal);
   return (reveal && run.results[reveal.id]?.label) || allyRelation();
 };
-const named = text => text.replaceAll('TA', keyPerson() || '这位关键人物');
+const named = text => keyPerson() ? text.replaceAll('TA', keyPerson()) : text;
 function currentOptions(w) {
   const options = w.options.map((o, i) => ({
     ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
@@ -847,20 +781,23 @@ function pastWheel(w) {
     return canvas;
   });
   share.disabled = false;
-  return h('section', { class: 'wheel-slide', 'data-slide': w.id, 'aria-label': w.title + '，已完成' },
-    share,
+  return wheelPanel({ 'data-slide': w.id, 'aria-label': w.title + '，已完成' }, share,
     wheelStack(w.title, wheelFace(options, canvas, angle, h('div', { class: 'hub', 'aria-hidden': 'true' }, '✳')), result.label,
-      h('span', { class: 'muted' }, '已确认')),
-    h('div', { class: 'wheel-extra' }),
-    h('p', { class: 'status wheel-status' }),
-    probabilities(options));
+      h('span', { class: 'muted' }, '已确认')), [], '', options);
+}
+
+function wheelPanel(attrs, share, dial, extra, status, options, hint = false) {
+  return h('section', { class: 'wheel-slide', ...attrs }, share, dial,
+    h('div', { class: 'actions wheel-extra' }, extra),
+    h('p', { class: 'status wheel-status' + (hint ? ' reroll-hint' : ''), role: 'status' }, status),
+    h('div', { class: 'wheel-probabilities' }, options.length ? probabilities(options) : null));
 }
 
 function wheelStack(title, face, result, primary) {
-  return h('div', { class: 'wheel-dial' }, h('div', { class: 'wheel-stack' },
-    h('h2', { title }, title), face,
+  return h('div', { class: 'wheel-dial' },
+    h('h2', { title }, title), h('div', { class: 'wheel-viewport' }, face),
     h('p', { class: 'wheel-result', 'aria-live': 'polite', title: result || '' }, result || ''),
-    h('div', { class: 'actions wheel-actions' }, primary)));
+    h('div', { class: 'actions wheel-actions' }, primary));
 }
 
 function wheelShareButton(wheel, canvas) {
@@ -1008,7 +945,12 @@ function createPlayView(project) {
       if (!isIntersecting && canvas.width !== 1) canvas.width = canvas.height = 1;
     }
   }, { root: wheelTrack });
-  return { wheelTrack, textTrack, wheelObserver, wheels: new Map(project.wheels.map(wheel => [wheel.id, wheel])),
+  const sizeObserver = new ResizeObserver(() => {
+    const canvas = wheelTrack.querySelector('.current canvas');
+    if (canvas) { fitWheelCanvas(canvas); canvas.paintWheel?.(); }
+  });
+  sizeObserver.observe(wheelTrack);
+  return { wheelTrack, textTrack, wheelObserver, sizeObserver, wheels: new Map(project.wheels.map(wheel => [wheel.id, wheel])),
     pastWheels: new Map(), logSlides: [], draft: [], changed: projectChanged() };
 }
 
@@ -1074,29 +1016,33 @@ function play() {
     previousWheel = w?.id;
   }
   if (result && w) previousAngle = stopAngle(options, result);
-  wheelCanvas = h('canvas', { width: 800, height: 800, 'aria-hidden': 'true' });
-  wheelCanvas.paintWheel = w ? () => circle(w, options, previousAngle, wheelCanvas) : null;
+  if (view.canvasKey !== w?.id || !view.canvas) {
+    view.canvas = h('canvas', { width: 1, height: 1, 'aria-hidden': 'true' });
+    view.canvasKey = w?.id;
+  }
+  wheelCanvas = view.canvas;
+  const canvas = wheelCanvas;
+  canvas.paintWheel = w ? () => circle(w, options, previousAngle, canvas) : null;
   const spinControl = w && !result && !needsLive && !run.blocked && !waitingSentence
     ? h('button', { type: 'button', class: 'spin-button', disabled: busy, onclick: spin, 'aria-label': '转一次转盘' }, '转')
     : h('div', { class: 'hub', 'aria-hidden': 'true' }, '✳');
   const primary = result ? button('继续', commit, true, busy) :
     waitingSentence ? button('继续', () => finishSentence(), true, busy) : null;
-  const currentSlide = h('section', { class: 'wheel-slide current', 'data-slide': wheelKey },
+  const currentSlide = wheelPanel({ class: 'wheel-slide current', 'data-slide': wheelKey },
     w && !needsLive ? wheelShareButton(w, () => wheelCanvas) : null,
     w ? wheelStack(w.title, wheelFace(options, wheelCanvas, () => previousAngle, spinControl), result?.label, primary) :
       h('h2', {}, ended ? '本局结束' : '当前句'),
-    h('div', { class: 'actions wheel-extra' },
+    [
       !w ? primary : null,
       needsLive ? button('生成实时选项', () => prepare(), true, busy) : null,
       needsLive ? button('使用备用选项', () => { run.live[w.id] = fallbackLiveOptions(w); notice = ''; persist(); play(); }, false, busy) : null,
       result && run.settings.undo && !run.pending.rerolled ? quiet('重转一次', spin, { class: 'ghost danger small', disabled: busy }) : null,
       act ? button('串讲这一幕', () => recapAct(act), false, busy) : null,
       ended ? button(run.article ? '查看润色全文' : '全文润色', () => run.article ? showFullArticle() : polishFullArticle(), true, busy) : null,
-      ended ? button('分享项目', openProjectShare, false, busy) : null),
-    h('p', { class: 'status wheel-status' + (rerollHint ? ' reroll-hint' : ''), role: 'status' },
+      ended ? button('分享项目', openProjectShare, false, busy) : null],
       notice || rerollHint || (busy ? '处理中…' : run.blockReason || storageError ||
-        (view.changed ? '本局使用开局配置，回到首页重开可应用修改。' : ''))),
-    w ? probabilities(options) : null);
+        (view.changed ? '本局使用开局配置，回到首页重开可应用修改。' : '')),
+    options, Boolean(rerollHint));
   for (const id of Object.keys(run.results)) {
     if (view.pastWheels.has(id) || !view.wheels.has(id)) continue;
     const slide = pastWheel(view.wheels.get(id));
@@ -1109,8 +1055,7 @@ function play() {
   view.current = currentSlide;
   wheelTrack.dataset.current = wheelKey;
   textTrack.dataset.current = textKey;
-  fitWheelCanvas(wheelCanvas);
-  wheelCanvas.paintWheel?.();
+  if (w) { fitWheelCanvas(canvas); canvas.paintWheel(); }
   for (const button of textTrack.querySelectorAll('.regenerate')) button.disabled = busy || !configured();
   const typingTargets = typing ? Array.from(textTrack.querySelectorAll('[data-generated]')).filter(node => node.dataset.generated === typing) : [];
   const typingTarget = typingTargets.at(-1);
@@ -1142,11 +1087,12 @@ async function spin() {
   const token = epoch;
   const options = currentOptions(w);
   const forbidden = exclusions(w, run.results, run.project.wheels);
+  for (const key of factionExclusions(w, run.factions || {}, run.project.factionLimits)) forbidden.add(key);
   const rerolled = Boolean(run.pending);
   const allowed = options.filter(o => !forbidden.has(o.id));
   // 重转时优先换一个结果，避免连续抽中同一个选项。
   const pool = rerolled && options.length > 2 ? allowed.filter(o => o.id !== run.pending.option.id) : allowed;
-  const first = draw(pool.length ? pool : options);
+  const first = draw(!rerolled && forbidden.size ? options : pool.length ? pool : options);
   const final = forbidden.has(first.id) && allowed.length ? draw(allowed) : first;
   rerollHint = rerolled ? '正在重转…' : '';
   busy = true;
@@ -1156,7 +1102,7 @@ async function spin() {
   run.blocked = !allowed.length;
   if (run.blocked) {
     const rules = w.rules.map((rule, index) => rule.when.every(c => run.results[c.wheel]?.id === c.option) ? index + 1 : null).filter(Boolean);
-    run.blockReason = '规则 ' + rules.join('、') + ' 排除了所有选项。请返回项目调整后重开。';
+    run.blockReason = (rules.length ? '规则 ' + rules.join('、') : '当前阵营或互斥规则') + '排除了所有选项。请返回项目调整后重开。';
   }
   run.pending = run.blocked ? null : { option: final, text: '', failed: false, rerolled };
   persist();
@@ -1199,8 +1145,7 @@ function brief() {
   const recent = history().slice(p.mode === 'story' ? -6 : -4);
   const summary = run.log.filter(item => item.kind === 'summary' && item.stage).slice(-5).map(item => item.title + ' ' + item.text.slice(0, 40));
   const fields = p.wheels.filter(item => item.field && run.results[item.id]);
-  // 序章在死对头登场前不提此人，从第一学年起才写入关键人物信息。
-  const relation = p.mode === 'story' && stage !== '序章' ? allyRelation() : '';
+  const relation = p.mode === 'story' ? allyRelation() : '';
   const origin = relation ? allyOrigin() : '';
   const person = p.mode === 'story' ? keyPerson() : '';
   const entries = run.entries.slice(-10).map(entry => entry.slice(0, 40));
@@ -1214,16 +1159,16 @@ function brief() {
     ...(stage ? { 当前阶段: stage + (w.theme ? ' · ' + w.theme : '') } : {}),
     ...(fields.length ? { 玩家身份: Object.fromEntries(fields.map(item => [item.fieldLabel, run.results[item.id].label])) } : {}),
     ...(relation ? { 关键人物: person === relation
-      ? '「' + relation + '」（' + (origin !== relation && relationScopes[origin]?.渊源
-        ? '真实渊源：' + origin + '——' + relationScopes[origin].渊源 : '前文只按关系称呼') +
-        '；主角一直认识此人，真名到第七学年才写出；只在此人真的出现在本轮场景时才写，没有就自然略过；需要时写「' + relation + '」，同一句里再次指代用「TA」，不要句句重复「' + relation + '」，也不要用「对方」「那个人」）'
-      : person + '（原称「' + relation + '」；真名已在第七学年揭晓，直接用姓名，需要再次指代时可以用「TA」，不要用「对方」「那个人」）' } : {}),
+      ? '「' + relation + '」（' + (origin !== relation && p.wheels.find(item => item.identityReveal)?.revealRelations?.[origin]?.渊源
+        ? '真实渊源：' + origin + '——' + p.wheels.find(item => item.identityReveal)?.revealRelations?.[origin].渊源 : '前文只按关系称呼') +
+        '；未揭晓时使用称呼「' + relation + '」，同一句里再次指代用「TA」，不要句句重复「' + relation + '」，也不要用「对方」「那个人」）'
+      : person + '（原称「' + relation + '」）' } : {}),
     ...(summary.length ? { 阶段归档: summary } : {}),
     最近结果: recent.map(item => ((item.title || '旁白') + ' ' + item.text).slice(0, 50)),
     设定类型: [...new Set(p.wheels.map(item => item.title.trim().slice(0, 16)))].slice(0, 12),
     ...(entries.length ? { 已有设定: entries } : {}),
     ...(p.mode === 'story' && stage ? {
-      本学年抽取: Object.fromEntries(p.wheels.filter(item => item.part && item.stage === stage && run.results[item.id]).map(item => [item.part, run.results[item.id].label])),
+      本阶段抽取: Object.fromEntries(p.wheels.filter(item => item.part && item.stage === stage && run.results[item.id]).map(item => [item.part, run.results[item.id].label])),
       已出场角色: [...new Set(p.wheels.filter(item => item.part === '角色' && run.results[item.id]).map(item => run.results[item.id].label))].slice(-7),
       ...(() => {
         const party = [...new Set(p.wheels.filter(item => item.group && item.part === '角色' && item.stage === stage && run.results[item.id]).map(item => run.results[item.id].label))];
@@ -1231,27 +1176,19 @@ function brief() {
       })(),
     } : {}),
   };
-  for (const key of ['阶段归档', '开场', '当前节点', '最近结果']) {
-    if (JSON.stringify(info).length <= 1300) break;
-    delete info[key];
-  }
   return info;
 }
 // 同一场事件里的几个参与者要连成一段戏：带上事件起因和已发生的角色动作。
 function eventContext(w, result) {
-  if (run.project.mode !== 'story' || !w.id.startsWith('year-')) return {};
-  const prefix = w.id.split('-').slice(0, 2).join('-');
-  const done = suffix => run.project.wheels.find(item => item.id === prefix + '-' + suffix && run.results[item.id]);
-  const cause = done('cause');
-  const count = done('count');
-  const group = w.group || (count ? prefix + '-party-' + parseInt(run.results[count.id].label) : '');
-  const cast = group ? run.project.wheels.filter(item => item.group === group && run.results[item.id])
-    .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
-    .map(item => {
-      const act = run.project.wheels.find(other => other.id === item.id + '-act');
-      const label = act?.id === w.id ? result : act && run.results[act.id]?.label;
-      return run.results[item.id].label + (label ? '：' + label : '');
-    }) : [];
+  if (run.project.mode !== 'story' || !w.event) return {};
+  const members = run.project.wheels.filter(item => item.event === w.event);
+  const cause = members.find(item => item.part === '起因' && run.results[item.id]);
+  const cast = members.filter(item => item.part === '角色' && item.group && run.results[item.id] &&
+    (!w.eventGroup || w.eventGroup === item.group)).map(item => {
+    const action = members.find(other => other.actor === item.id);
+    const label = action?.id === w.id ? result : run.results[action?.id]?.label;
+    return run.results[item.id].label + (label ? '：' + label : '');
+  });
   const event = {
     ...(cause ? { 起因: run.results[cause.id].label } : {}),
     ...(cast.length ? { 进程: cast.join('；') } : {}),
@@ -1262,8 +1199,7 @@ function roundRequest(w, result, context, lastLine = '', stageChanged = false) {
   const mode = run.project.mode;
   const field = mode === 'setting';
   const story = mode === 'story';
-  // 事件里的动作盘与角色盘成对出现（id 以 -act 结尾），把本轮角色也写进提示。
-  const seat = story && w.id.endsWith('-act') ? run.project.wheels.find(item => item.id === w.id.slice(0, -4)) : null;
+  const seat = story && w.actor ? run.project.wheels.find(item => item.id === w.actor) : null;
   const seatLabel = seat && run.results[seat.id]?.label;
   // 角色盘抽到的是新出场的人，要和前文那位不写名字的关键人物区分开。
   const allyLabel = story ? keyPerson() : '';
@@ -1273,34 +1209,24 @@ function roundRequest(w, result, context, lastLine = '', stageChanged = false) {
       allyLabel + '」不是同一个人；除非本轮角色正好是「' + allyLabel + '」，否则不要写成这位关键人物，也不要沿用前文对此人的称呼与动作。' } : {}),
     ...(lastLine ? { 上一句: lastLine.slice(0, 85) } : {}),
     ...(story && stageChanged ? { 阶段切换: '这一轮已进入新阶段，上一句只用于了解前情，不要续写当时的场景。' } : {}) };
-  for (const key of ['最近结果', '上一句', '阶段切换', '固定段落']) {
-    if (JSON.stringify(input).length <= 1500) break;
-    delete input[key];
-  }
   return {
+    node: w.id,
     kind: field ? 'field' : story ? (w.reveal ? 'reveal' : 'storyRound') : mode,
     input,
     json: mode === 'setting', max: field ? 80 : story ? 600 : undefined,
   };
 }
 
-function generationProject() {
-  const saved = projectFor(run.project.id);
-  return { ...run.project, prompts: saved ? saved.prompts : run.project.prompts };
-}
+function generationProject() { return run.project; }
 
 function formatVerdict(text) {
   return text.trim().replace(/(?:([。！？!?]+[”’」』）】]*)\s*|[ \t]*\r?\n\s*)(?=\S)/gu, '$1\n\n');
 }
 
 async function requestText(request, options) {
-  const output = await generate(request.kind, request.input, request.json, request.max, options, generationProject());
+  const output = await generate(request.kind, request.input, request.json, request.max, { ...options, node: [...run.project.wheels, ...(run.project.narrations || []), ...run.project.sentences].find(item => item.id === request.node) }, generationProject());
   if (request.kind === 'storyRound') {
     const paragraph = output.replace(/\s*\n\s*/g, '');
-    const sentences = paragraph.split(/[。！？!?]+/).filter(part => /[\p{L}\p{N}]/u.test(part));
-    if (sentences.length < 3 || sentences.length > 4 || paragraph.length > 400) {
-      throw Error('AI 未生成一段三到四句的正文，可点重新生成。');
-    }
     return { text: paragraph };
   }
   if (request.kind === 'reveal') {
@@ -1382,7 +1308,7 @@ async function regenerateLog(item, index) {
         request = roundRequest(wheel, item.title, { 主题: run.project.premise, ...fixedStoryContext(previous) },
           lastLine?.kind === 'round' ? lastLine.text : '', stageChanged);
       } else if (item.kind === 'sentence') {
-        request = { kind: 'polish', input: { 当前句: item.raw || item.text, 必保留结果: [] } };
+        request = { kind: 'polish', node: item.sentenceId, input: { 当前句: item.raw || item.text, 必保留结果: [] } };
       } else {
         const lines = previous.filter(entry => item.act ? entry.act === item.act : !item.stage || entry.stage === item.stage);
         request = { kind: item.kind === 'act' ? 'act' : 'summary', input: lines.map(entry => entry.text).join('\n').slice(-1600) || item.text };
@@ -1427,7 +1353,7 @@ async function roundText() {
   const fallback = w.title + ' · ' + result + (mode === 'story' ? '。' : '');
   if (!configured()) {
     pending.text = fallback;
-    if (mode === 'setting') pending.entries = [...run.entries, fallback].slice(-12);
+    if (mode === 'setting' && run.project.fieldUpdates !== false) pending.entries = [...run.entries, fallback].slice(-12);
     persist();
     play();
     return;
@@ -1445,7 +1371,7 @@ async function roundText() {
     const request = pending.request;
     const output = await (mode === 'story' ? streamStoryText(request, 'draft', token) : requestText(request));
     if (token !== epoch) return;
-    if (output.entries) {
+    if (output.entries && (mode !== 'setting' || run.project.fieldUpdates !== false)) {
       pending.entries = request.kind === 'field' ? [...run.entries, ...output.entries].slice(-12) : output.entries;
     }
     pending.text = output.text;
@@ -1458,7 +1384,7 @@ async function roundText() {
     report(error);
     if (!pending.generated) {
       pending.text = fallback;
-      if (mode === 'setting') pending.entries = [...run.entries, fallback].slice(-12);
+      if (mode === 'setting' && run.project.fieldUpdates !== false) pending.entries = [...run.entries, fallback].slice(-12);
     }
     pending.failed = true;
   } finally {
@@ -1467,7 +1393,7 @@ async function roundText() {
 }
 // 关键人物在角色盘里的权重是普通选项的 3 倍，出场更频繁，揭晓时更有分量。
 function boostJoin(options) {
-  const share = option => String(option.id).endsWith('-join') ? 3 : 1;
+  const share = option => option.recruitWeight || 1;
   const total = options.reduce((sum, option) => sum + share(option), 0);
   let used = 0;
   return options.map((option, index) => {
@@ -1477,14 +1403,14 @@ function boostJoin(options) {
   });
 }
 // 关键人物加入后续所有角色盘，让人能在学年事件里真正出场。
-function recruitAlly(label) {
+function recruitAlly(source, label) {
   for (const item of run.project.wheels) {
-    if (item.part !== '角色' || item.link || item.field || item.live) continue;
+    if (!source.recruitTargets?.includes(item.id)) continue;
     if (item.options.length >= 50 || item.options.some(option => option.label === label)) continue;
     const next = item.options[0]?.to;
     // 选项走向不一致的盘不强行加入，避免新角色被抽中后走错或直接结束。
     if (!next || item.options.some(option => option.to !== next)) continue;
-    item.options = boostJoin([...item.options, { id: item.id + '-join', label, to: next }]);
+    item.options = boostJoin([...item.options, { id: id(), label, to: next, recruitWeight: source.recruitWeight || 1 }]);
   }
 }
 function commit() {
@@ -1492,7 +1418,10 @@ function commit() {
   const w = currentWheel();
   const { option, text, entries, generated, failed, request, reaction } = run.pending;
   run.results[w.id] = option;
-  if (w.link && option?.label) recruitAlly(w.alias || option.label);
+  if (w.castFaction && run.project.factionLimits?.[w.castFaction]) {
+    (run.factions ||= {})[option.label] = w.castFaction;
+  }
+  if (w.recruitTargets?.length && option?.label) recruitAlly(w, w.alias || option.label);
   run.rounds++;
   run.log.push({ kind: 'round', title: option.label, text: text || w.title, wheel: w.id, stage: w.stage, part: w.part,
     generated: Boolean(generated), failed, request, reaction });
@@ -1559,7 +1488,7 @@ async function polish(advanceSentence = false) {
   play();
   try {
     const fixed = [...new Set(currentSentence().parts.filter(part => part.id).map(part => run.results[part.wheel].label))];
-    const request = pending.request ||= { kind: 'polish', input: {
+    const request = pending.request ||= { kind: 'polish', node: currentSentence().id, input: {
       上一句: run.log.filter(x => x.kind === 'sentence').at(-1)?.text.slice(0, 180) || '', 当前句: pending.raw, 必保留结果: fixed,
     } };
     const output = await requestText(withReactionFeedback(request, [pending.polished ? { ...pending, text: pending.polished } : pending]));
@@ -1581,7 +1510,7 @@ function yearSummaryRequest(project, log, stage) {
   if (!original) return null;
   const wheels = new Map(project.wheels.map(wheel => [wheel.id, wheel]));
   const rounds = log.filter(item => item.kind === 'round' && item.stage === stage);
-  if (!rounds.some(item => wheels.get(item.wheel)?.year)) return null;
+  if (!rounds.length) return null;
 
   const result = rounds.findLast(item => item.part === '结果');
   const prior = log.findLast(item => item.kind === 'summary' && item.stage && item.stage !== stage && item.generated);
@@ -1591,7 +1520,7 @@ function yearSummaryRequest(project, log, stage) {
     原作主线: original.slice(0, 160),
     本局抽取: rounds.filter(item => item !== result).map(item => {
       const wheel = wheels.get(item.wheel);
-      const label = wheel?.group || item.wheel?.endsWith('-act') ? wheel?.title : wheel?.part || wheel?.title;
+      const label = wheel?.group || wheel?.actor ? wheel?.title : wheel?.part || wheel?.title;
       return `${(label || '事件').slice(0, 16)}：${item.title.slice(0, 46)}`;
     }),
     ...(result ? { 年末结果: result.title.slice(0, 80) } : {}),
@@ -1606,7 +1535,7 @@ function yearSummaryRequest(project, log, stage) {
 }
 
 function mysteryContext() {
-  const reveal = run.project.wheels.find(wheel => wheel.reveal && wheel.field === 'truth');
+  const reveal = run.project.wheels.find(wheel => wheel.identityReveal);
   const identity = reveal && run.results[reveal.id]?.label;
   if (!identity) return null;
   const relation = allyRelation() || undefined;
@@ -1620,7 +1549,7 @@ function mysteryContext() {
     ...(relation ? { 与主角的关系: (origin && origin !== relation ? relation + '（真实渊源：' + origin + '）' : relation).slice(0, 80) } : {}),
     前期线索: [...new Set([...clues.slice(0, 2), ...clues.slice(-2)])]
       .map(item => (item.title + '：' + item.text).slice(0, 68)),
-    学年经过: run.log.filter(item => item.kind === 'summary' && item.stage).slice(-8)
+    阶段经过: run.log.filter(item => item.kind === 'summary' && item.stage).slice(-8)
       .map(item => (item.stage + '：' + item.text).slice(0, 75)),
     已抽中的结局: rounds.findLast(item => item.part === '结局')?.title.slice(0, 80),
   };
@@ -1705,6 +1634,7 @@ async function summarize(final, summaryNode) {
     }
     persist();
   }
+  request.node ||= node;
   const canGenerate = configured() && (mode !== 'fill' || Boolean(summaryNode) || run.settings.polish && !final);
   if (!existing) put(fallback, canGenerate);
   if (!canGenerate) return play();
@@ -1730,37 +1660,29 @@ async function summarize(final, summaryNode) {
     if (token === epoch) { busy = false; play(); }
   }
 }
-function revealOptionContext(saved) {
-  const relation = saved.results.ally?.label || '';
-  const relevant = saved.log.filter(item => item.part === '互动' || relation &&
-    [item.title, item.text].some(value => value?.includes(relation)));
-  const explicitClues = relevant.flatMap(item => (item.text || '').match(
-    /(?:TA|关键人物|对方|那个人|你们)(?:和你|与你|原来|其实|一直|都是|也是|是|同为|同属){0,3}(?:同班|同届|同桌|同年级|你的同学|同学|你的学长|学长|高年级)/gi) || []);
-  const explicitRelation = /学长|学姐|高年级|同学|同班|同届|同桌|同年级|同窗|学弟|学妹|低年级/.test(relation) ? relation : explicitClues.join(' ');
-  // 关系盘抽中的是一层身份渊源：预制关系直接查表，玩家自己改过的关系按文字推断。
-  const scope = relationScopes[relation];
-  const senior = /学长|学姐|高年级/.test(explicitRelation);
-  const junior = /学弟|学妹|低年级/.test(explicitRelation);
-  const peer = !senior && !junior && /同学|同班|同届|同桌|同年级|同窗/.test(explicitRelation);
-  const pools = scope ? scope.池 : senior ? ['高年级'] : junior ? ['低年级'] : peer ? ['同届'] : Object.keys(revealPools);
-  const range = scope ? scope.范围 : senior ? '比主角年级高的学生' : junior ? '比主角年级低的学生'
-    : peer ? '与主角同届的学生' : '主角在校期间认识的人';
-  const candidates = [...new Set(pools.flatMap(key => revealPools[key] || []))];
+function revealOptionContext(saved, wheel) {
+  const relation = saved.results[wheel.revealFrom]?.label || '';
+  const relevant = saved.log.filter(item => relation && [item.title, item.text].some(value => value?.includes(relation)));
+  const scope = wheel.revealRelations?.[relation];
+  const sources = wheel.revealPools || {};
+  const pools = scope?.池 || Object.keys(sources);
+  const range = scope?.范围 || '';
+  const listed = [...new Set(pools.flatMap(key => sources[key] || []))];
+  const candidates = listed.length ? listed : wheel.options.map(option => option.label);
   return {
     已确认关系: relation,
     关系渊源: scope?.渊源 || '由前文行动体现',
     身份范围: range,
     候选人物: candidates,
-    // 候选人物多时前文经历只留最近几条，保证整包不超过代理的 1800 字上限。
-    相关经历: [...new Set([...relevant.slice(0, 3), ...relevant.slice(-5)])].slice(0, 5)
+      相关经历: [...new Set([...relevant.slice(0, 3), ...relevant.slice(-5)])].slice(0, 5)
       .map(item => `${item.stage || ''} ${item.title || ''} ${item.generated ? item.text || '' : ''}`.trim().slice(0, 56)),
-    学年记录: saved.log.filter(item => item.kind === 'summary' && item.stage).slice(-5)
+    阶段记录: saved.log.filter(item => item.kind === 'summary' && item.stage).slice(-5)
       .map(item => `${item.stage}：${item.text}`.slice(0, 56)),
   };
 }
 
 function fallbackLiveOptions(wheel) {
-  return wheel.identityReveal ? revealOptionContext(run).候选人物.slice(0, wheel.options.length) : wheel.options.map(option => option.label);
+  return wheel.identityReveal ? revealOptionContext(run, wheel).候选人物.slice(0, wheel.options.length) : wheel.options.map(option => option.label);
 }
 
 async function prepare(advanceSentence = false) {
@@ -1810,6 +1732,11 @@ async function prepare(advanceSentence = false) {
     await summarize(false, s?.summary ? { scope: s.summaryScope } : undefined);
   }
   if (started !== epoch || (s || w) !== (currentSentence() || currentWheel())) return;
+  if (s?.kind === 'summary') {
+    run.node = nextSentence(run.project, s, run.results);
+    persist();
+    return prepare();
+  }
   if (s && !w && !run.sentence) {
     run.sentence = { raw: sentenceText(s, run.results), polished: '', failed: false };
     persist();
@@ -1835,11 +1762,11 @@ async function prepare(advanceSentence = false) {
     try {
       const finale = w.part === '结局';
       const resultWheel = w.part === '结果';
-      const reveal = w.identityReveal ? revealOptionContext(run) : null;
+      const reveal = w.identityReveal ? revealOptionContext(run, w) : null;
       const output = await generate(reveal ? 'revealOptions' : finale ? 'finale' : resultWheel ? 'liveResult' : 'prepare', {
         ...(reveal || brief()), ...(resultWheel ? eventContext(w, '') : {}), 转盘: w.title, 要求: '恰好输出 ' + w.options.length + ' 个不同简短选项，格式 {"labels":["选项"]}。' +
           (finale ? '每项 8–18 字，写成收束全篇的结局画面。' : resultWheel ? '每项 6–15 字，体现代价或余波，承接本事件里几位参与者的行动。' : ''),
-      }, true, resultWheel ? 250 : undefined, {}, generationProject());
+      }, true, resultWheel ? 250 : undefined, { node: w }, generationProject());
       if (token !== epoch) return;
       if (!Array.isArray(output?.labels) || output.labels.length !== w.options.length ||
         output.labels.some(item => typeof item !== 'string' || !item.trim() || item.length > 80) || new Set(output.labels.map(item => item.trim())).size !== w.options.length) throw Error('AI 返回的选项无效。');

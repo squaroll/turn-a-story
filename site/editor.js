@@ -80,6 +80,11 @@ export function designProjectDraft(result, mode) {
 
 export function editProject(project, { creating, save, offerKey, getPresets, onClose }) {
   const root = h('div', { class: 'editor' });
+  const rowObserver = new ResizeObserver(() => {
+    for (const copy of root.querySelectorAll('.editor-row-copy')) {
+      copy.classList.toggle('is-clipped', copy.scrollHeight > copy.clientHeight + 1);
+    }
+  });
   const steps = ['基本信息', '转盘与内容', '游玩设置'];
   let step = 0;
   let note = '';
@@ -91,7 +96,10 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   let dirtyTemplate = false;
   let view = null;
   let needsCreationKey = false;
+  let insertAfter = '';
+  const expanded = { wheel: true, text: true };
   const box = modal({ title: creating ? '新建项目' : '修改项目', width: 'wide wizard', body: [root], onClose: () => {
+    rowObserver.disconnect();
     view?.close();
     onClose();
   } });
@@ -147,28 +155,109 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   }
   const done = () => [spacer(), button('完成', () => view.close(), true)];
 
+  function promptFields(node) {
+    let kind = node?.kind === 'summary' ? 'storyStage' : node ? 'storyRound' : 'finalSummary';
+    const section = h('div', { class: 'group' });
+    const draw = () => {
+      const prompt = projectPrompt(project, kind, node);
+      const own = node && Object.hasOwn(node.prompts || {}, kind);
+      const reference = node?.promptRefs?.[kind] || kind;
+      mount(section,
+        field('AI 环节', select(Object.entries(promptStages), kind, value => { kind = value; draw(); }, 'AI 环节')),
+        node ? field('提示词来源', select([['own', '本环节单独设置'], ...Object.entries(promptStages)],
+          own ? 'own' : reference, value => {
+            node.prompts ||= {};
+            node.promptRefs ||= {};
+            if (value === 'own') {
+              node.prompts[kind] = prompt;
+              delete node.promptRefs[kind];
+            } else {
+              delete node.prompts[kind];
+              node.promptRefs[kind] = value;
+            }
+            draw();
+          }, '提示词来源')) : null,
+        field(node && !own ? '共用提示词预览' : '提示词', textArea(prompt, value => {
+          ((node || project).prompts ||= {})[kind] = value;
+        }, { rows: 5, maxlength: Math.max(promptLimit, prompt.length), ...(node && !own ? { readonly: '' } : {}) })));
+    };
+    draw();
+    return section;
+  }
+
+  const advanced = (...content) => h('details', { class: 'advanced-settings' }, h('summary', {}, '高级设置'), h('div', { class: 'group' }, content));
+
   function promptModal() {
-    const choices = Object.entries(promptStages);
-    let kind = 'finalSummary';
-    openView(() => 'AI 提示词', () => ({
+    openView(() => '高级设置', () => ({
       body: [
-        field('环节', select(choices, kind, value => { kind = value; view.draw(); }, '提示词环节')),
-        field('提示词', textArea(projectPrompt(project, kind), value => {
-          if (value.trim()) (project.prompts ||= {})[kind] = value;
-          else if (project.prompts) delete project.prompts[kind];
-        }, { rows: 7, maxlength: promptLimit })),
-        h('p', { class: 'muted' }, '每个环节最多 360 字。留空使用默认提示词，保存项目后生效。'),
+        field('结局文风', input(project.finalTone || '', value => { project.finalTone = value.trim(); })),
+        toggle('生成设定条目', '设定模式将结果整理成可积累的条目。', project.fieldUpdates !== false, value => { project.fieldUpdates = value; }),
+        objectField(project, 'stageBackgrounds', '阶段背景', '阶段名称 → 背景文字'),
+        objectField(project, 'factionLimits', '阵营容量', '阵营名称 → 可收录的类型数量'),
+        ...[['play','游玩通用提示词'],['design','创作通用提示词']].map(([key,label]) =>
+          field(label, textArea(project.systemPrompts?.[key] || '', value => {
+            (project.systemPrompts ||= {})[key] = value;
+          }, { rows: 3, maxlength: 600 }))),
+        promptFields(),
       ],
-      foot: [quiet('恢复此环节默认', () => {
-        if (project.prompts) delete project.prompts[kind];
-        view.draw();
-      }), ...done()],
+      foot: done(),
     }), 'wide');
   }
 
+  const invalidFields = new Set();
+  function objectField(target, key, label, hint) {
+    const list = h('div', { class: 'group' });
+    const notice = h('small', { class: 'status error', role: 'status' });
+    const data = Object.entries(target[key] || {}).map(([name, value]) => ({ name, value: structuredClone(value) }));
+    const capacity = key === 'factionLimits';
+    const pools = key === 'revealPools';
+    const relations = key === 'revealRelations';
+    const record = target.id + key;
+    invalidFields.delete(record);
+    const sync = () => {
+      const entries = data.filter(row => row.name.trim()).map(row => [row.name.trim(), row.value]);
+      const valid = entries.length === new Set(entries.map(([name]) => name)).size &&
+        (!capacity || entries.every(([,value]) => Number.isInteger(value) && value > 0 && value <= 50));
+      if (valid) {
+        target[key] = Object.fromEntries(entries);
+        invalidFields.delete(record);
+      } else invalidFields.add(record);
+      notice.textContent = valid ? '' : '名称须唯一，阵营容量须为 1–50 的整数。';
+    };
+    const split = value => [...new Set(value.split(/[,，、\n]/).map(item => item.trim()).filter(Boolean))];
+    const draw = () => mount(list, data.map((row, index) => {
+      const change = value => { row.value = value; sync(); };
+      const details = relations ? [
+        field('候选组', input((row.value.池 || []).join('、'), value => change({ ...row.value, 池: split(value) }))),
+        field('身份范围', input(row.value.范围 || '', value => change({ ...row.value, 范围: value }))),
+        field('关系渊源', textArea(row.value.渊源 || '', value => change({ ...row.value, 渊源: value }), { rows: 2 })),
+      ] : field(capacity ? '容量' : pools ? '候选姓名' : '背景',
+        capacity ? input(String(row.value), value => change(Number(value)), { type: 'number', min: 1, max: 50 })
+          : textArea(pools ? row.value.join('\n') : row.value, value => change(pools ? split(value) : value), { rows: 2 }));
+      return h('div', { class: 'rule group' },
+        field(relations ? '关系选项' : '名称', input(row.name, value => { row.name = value; sync(); })),
+        details, quiet('移除', () => { data.splice(index, 1); sync(); draw(); }));
+    }));
+    draw();
+    return h('details', { class: 'advanced-settings' }, h('summary', {}, label), h('div', { class: 'group' },
+      h('small', { class: 'muted' }, hint), list, notice,
+      quiet('添加', () => { data.push({ name: '', value: capacity ? 8 : pools ? [] : relations ? {} : '' }); draw(); })));
+  }
+
+  const withLeadingText = target => textRows().find(note => !note.branchOption && note.anchor === target)?.id || target;
+  const followingWheel = w => withLeadingText(project.wheels[project.wheels.indexOf(w) + 1]?.id || END);
+  function connectFollowing() {
+    for (const w of project.wheels) for (const option of w.options) {
+      if (option.followOrder) option.to = followingWheel(w);
+    }
+  }
   function add(w) {
-    project.wheels.push(w);
+    const index = project.wheels.findIndex(item => item.id === insertAfter);
+    project.wheels.splice(index < 0 ? project.wheels.length : index + 1, 0, w);
+    insertAfter = '';
     if (!project.start) project.start = w.id;
+    if (w.options.every(o => o.to === END)) w.options.forEach(o => { o.followOrder = true; });
+    connectFollowing();
     refresh();
   }
   function remove(w) {
@@ -177,7 +266,11 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     redirectStoryNode(project, w.id, END);
     project.wheels.forEach(item => {
       item.rules = item.rules.filter(r => !r.when.some(c => c.wheel === w.id));
+      if (item.actor === w.id) delete item.actor;
+      if (item.revealFrom === w.id) delete item.revealFrom;
+      if (item.recruitTargets) item.recruitTargets = item.recruitTargets.filter(key => key !== w.id);
     });
+    connectFollowing();
     for (const s of project.sentences) {
       for (const p of s.parts) if (p.wheel === w.id) {
         p.wheel = '';
@@ -188,10 +281,11 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     render();
   }
 
-  function narrationModal(existing, kind = 'narration', scope = 'stage') {
+  function narrationModal(existing, kind = 'narration', scope = 'stage', after) {
     const summary = (existing?.kind || kind) === 'summary';
     const note = existing ? { ...existing } : { id: id(), kind, ...(summary ? { scope } : {}),
-      text: '', title: '', next: summary ? END : project.start || END };
+      text: '', title: '', next: after?.next || (summary ? END : project.start || END) };
+    let branch = '';
     const targets = [...nodeChoices(project, note.id).filter(([key]) => !summary || key !== project.start), [END, '结局']];
     const limit = Math.max(narrationLimit, existing?.text?.length || 0);
     openView(() => summary ? (existing ? '编辑小结环节' : '添加小结环节')
@@ -200,7 +294,14 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
         if (existing) Object.assign(existing, note);
         else {
           note.stage = [...project.wheels, ...(project.narrations || [])].find(node => node.id === note.next)?.stage;
-          redirectStoryNode(project, note.next, note.id);
+          note.anchor = after ? noteAnchor(after) : note.next;
+          note.branchOption = branch || after?.branchOption || '';
+          if (after && after.next === note.next) after.next = note.id;
+          else if (branch) {
+            const option = project.wheels.flatMap(w => w.options).find(o => o.id === branch);
+            if (option) { option.to = note.id; option.followOrder = false; }
+          } else redirectStoryNode(project, note.next, note.id);
+          note.followOrder = true;
           (project.narrations ||= []).push(note);
         }
         view.close();
@@ -217,7 +318,14 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
           saveNote.disabled = !value.trim();
         }, { rows: 5, maxlength: limit, required: '' })),
         field(existing ? '完成后前往' : '插入到以下内容之前',
-          select(targets, note.next, value => { note.next = value; }, existing ? '环节后继' : '插入位置')),
+          select(existing ? [[NEXT, '随顺序'], ...targets] : targets, existing && note.followOrder ? NEXT : note.next, value => {
+            note.followOrder = value === NEXT;
+            note.next = value === NEXT ? existing.next : value;
+          }, existing ? '环节后继' : '插入位置')),
+        !existing && !after ? field('只绑定到一个选项（可选）', select([['', '所有通往该位置的走向'],
+          ...project.wheels.flatMap(w => w.options.map(o => [o.id, w.title + ' → ' + o.label]))],
+        branch, value => { branch = value; }, '绑定分支')) : null,
+        advanced(promptFields(note)),
         h('p', { class: 'muted' }, summary ? '走到这里时回顾已经发生的事，然后继续当前路线。'
           : existing ? '走到这个段落时会原样显示，并作为后续 AI 的剧情前提。'
           : '所有通往所选位置的路线都会先经过这段正文。也可以在转盘选项的后继中指定固定段落。')],
@@ -280,8 +388,6 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
       return {
         body: [
           field('转盘名称', input(w.title, value => { w.title = value; view.setTitle(value || '未命名转盘'); }, { maxlength: 80 })),
-          project.mode === 'story' ? field('所属阶段', input(w.stage || '', value => { w.stage = value.trim(); },
-            { maxlength: 40, placeholder: '例如：个人设定' })) : null,
           project.mode === 'setting' ? field('节点预制正文', textArea(w.intro || '', value => { w.intro = value; }, { maxlength: 1200, rows: 3 })) : null,
           h('div', { class: 'group' },
             h('div', { class: 'group-head' }, h('h3', {}, '选项'), total),
@@ -294,7 +400,10 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
                   'aria-label': '选项 ' + (i + 1) + ' 的颜色', oninput: event => { o.color = event.target.value; reset.disabled = false; } }) : null,
                 project.mode === 'fill' ? reset : null,
                 input(String(o.weight / 100), value => { o.weight = value === '' ? 0 : Math.round(Number(value) * 100); updateTotal(); }, { type: 'number', min: 1, max: 80, step: '0.01', class: 'weight', 'aria-label': '选项 ' + (i + 1) + ' 的百分比' }),
-                project.mode !== 'fill' ? select([[END, '结局'], ...nodeChoices(project, w.id)], o.to, value => { o.to = value; }, '该选项的后继') : null,
+                project.mode !== 'fill' ? select([[NEXT, '随顺序'], [END, '结局'], ...nodeChoices(project, w.id)], o.followOrder ? NEXT : o.to, value => {
+                  o.followOrder = value === NEXT;
+                  o.to = o.followOrder ? followingWheel(w) : value;
+                }, '该选项的后继') : null,
                 quiet('×', () => {
                   w.options.splice(i, 1);
                   for (const item of project.wheels) item.rules = item.rules.filter(r => !r.reject.includes(o.id) && !r.when.some(c => c.option === o.id));
@@ -303,7 +412,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
                 }, { 'aria-label': '移除选项 ' + (i + 1), disabled: w.options.length <= 2 }));
             }),
             h('div', { class: 'actions' },
-              button('添加选项', () => { w.options.push({ id: id(), label: '', weight: 0, to: END }); view.draw(); }, false, w.options.length >= 50),
+              button('添加选项', () => { w.options.push({ id: id(), label: '', weight: 0, to: followingWheel(w), followOrder: true }); view.draw(); }, false, w.options.length >= 50),
               button('一键均分', () => { w.options = equalWeights(w.options); view.draw(); }),
               button('AI 生成此盘', () => ask('wheel', w)),
               button('复制转盘', () => {
@@ -317,15 +426,33 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
                 view.close();
               }))),
           candidateBlock(item => item.w === w),
-          h('div', { class: 'group' },
-            h('h3', {}, '行为'),
-            toggle('进入时实时生成选项文案', '由 AI 按当前剧情改写这个盘的选项', w.live, value => { w.live = value; }),
-            project.mode === 'story' ? toggle('停盘后不生成正文', '等下一个盘再一起写，例如角色盘等到动作盘', w.quiet, value => { w.quiet = value; }) : null,
-            project.mode !== 'fill' ? toggle('进入时生成阶段小结', '走到这个盘时先回顾已经发生的事', w.summary, value => { w.summary = value; }) : null),
-          h('div', { class: 'group' },
+          advanced(
+            toggle('实时生成选项', '', w.live, value => { w.live = value; }),
+            toggle('停盘后不生成正文', '', w.quiet, value => { w.quiet = value; }),
+            toggle('只记录抽取结果', '', w.silent, value => { w.silent = value; }),
+            toggle('进入时生成阶段小结', '', w.summary, value => { w.summary = value; }),
+            toggle('轮面显示简称', '', w.shortLabel, value => { w.shortLabel = value; shortLabels(w); }),
+            toggle('揭晓身份', '', w.identityReveal, value => { w.identityReveal = value; w.reveal = value; }),
+            ...[['stage', '所属阶段'], ['summaryStage', '回顾哪个阶段'], ['theme', '阶段主题'], ['field', '记录字段'],
+              ['fieldLabel', '字段名称'], ['event', '事件编号'], ['eventGroup', '参与路线'], ['group', '互斥组'],
+              ['castFaction', '阵营名称'], ['alias', '招募角色称呼']].map(([key, label]) =>
+              field(label, input(w[key] || '', value => { w[key] = value.trim(); }))),
+            field('叙事用途', select([['', '普通'], ...['角色','动作','互动','起因','人数','结果','结局'].map(item => [item,item])],
+              w.part || '', value => { w.part = value; }, '叙事用途')),
+            field('前置角色转盘', select([['', '无'], ...wheelChoices(project, w.id)], w.actor || '', value => { w.actor = value; }, '前置角色')),
+            field('身份关系来源', select([['', '无'], ...wheelChoices(project, w.id)], w.revealFrom || '', value => { w.revealFrom = value; }, '身份关系来源')),
+            objectField(w, 'revealPools', '身份候选组', '分组名称 → 候选姓名数组'),
+            objectField(w, 'revealRelations', '关系映射', '抽取结果 → 包含「池」「范围」「渊源」的对象'),
+            field('招募权重倍数', input(w.recruitWeight || 1, value => { w.recruitWeight = Math.max(1, Number(value) || 1); }, { type: 'number', min: 1 })),
+            h('details', {}, h('summary', {}, '招募到哪些转盘'), project.wheels.filter(item => item !== w).map(item =>
+              toggle(item.title, '', w.recruitTargets?.includes(item.id), checked => {
+                w.recruitTargets = checked ? [...(w.recruitTargets || []), item.id] : (w.recruitTargets || []).filter(key => key !== item.id);
+              }))),
             h('h3', {}, '自动重转'),
             w.rules.map((r, i) => ruleEditor(w, r, i)),
-            quiet('添加重转规则', () => { w.rules.push({ when: [{ wheel: '', option: '' }], reject: [] }); view.draw(); })),
+            quiet('添加重转规则', () => { w.rules.push({ when: [{ wheel: '', option: '' }], reject: [] }); view.draw(); }),
+            promptFields(w)),
+
         ],
         foot: [quiet('移除转盘', () => remove(w), { class: 'ghost danger' }), spacer(), button('完成', () => view.close(), true)],
       };
@@ -365,37 +492,6 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
       };
     });
   }
-  function addNodeModal() {
-    openView(() => '添加', () => ({
-      body: [
-        h('div', { class: 'actions' },
-          button('新增转盘', addWheelModal, true),
-          project.mode === 'story' ? button('新增固定段落', () => narrationModal()) : null,
-          ...['stage', 'all'].map(scope => button('添加' + summaryTitle(scope),
-            () => project.mode === 'fill' ? fillSummaryModal(scope) : narrationModal(undefined, 'summary', scope),
-            false, project.mode === 'fill' && project.sentences.length < 2))),
-      ],
-      foot: [spacer(), button('关闭', () => view.close())],
-    }));
-  }
-  function fillSummaryModal(scope) {
-    const sentences = project.sentences.slice(1);
-    let target = sentences.find(sentence => !sentence.summary)?.id || sentences[0]?.id;
-    openView(() => '添加' + summaryTitle(scope), () => ({
-      body: [field('在哪句之前小结', select(sentences.map(sentence =>
-        [sentence.id, (sentence.summary ? '已添加 · ' : '') + sentenceText(sentence).slice(0, 40)]),
-      target, value => { target = value; }, '小结位置'))],
-      foot: [spacer(), button('添加', () => {
-        const sentence = sentences.find(item => item.id === target);
-        if (sentence) {
-          sentence.summary = true;
-          sentence.summaryScope = scope;
-        }
-        view.close();
-        render();
-      }, true, !target)],
-    }));
-  }
   function aiModal() {
     let key = '';
     const create = kind => {
@@ -432,13 +528,34 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     }));
   }
   function sentenceModal(s, i) {
+    let draftText = s.parts.map(p => p.id ? '（' + p.hint + '）' : p.text.replace(/[\\（）()]/g, c => '\\' + c)).join('');
+    const applyText = () => {
+      const parts = s.kind === 'narration' ? (draftText.trim() ? [{ text: draftText.trim() }] : [])
+        : parseTemplate(draftText).flatMap(line => line.parts);
+      const previous = s.parts.filter(part => part.id);
+      parts.filter(part => part.id).forEach((part, index) => {
+        if (previous[index]) { part.id = previous[index].id; part.wheel = previous[index].wheel; }
+      });
+      s.parts = parts;
+      if (!parts.some(part => part.id === s.branch)) { s.branch = ''; s.targets = {}; }
+      syncTemplate();
+      render();
+    };
+    const saveText = close => {
+      try { applyText(); if (close) view.close(); else view.draw(); }
+      catch (error) { show(error.message, true); }
+    };
     openView(() => '第 ' + (i + 1) + ' 句', () => {
       const slots = s.parts.filter(p => p.id);
       const branch = slots.find(p => p.id === s.branch);
       const w = project.wheels.find(item => item.id === branch?.wheel);
       return {
         body: [
-          h('p', { class: 'sentence' }, sentenceText(s)),
+          s.kind === 'summary' ? field('总结类型', select([['stage', '阶段小结'], ['all', '全程总结']],
+            s.summaryScope, value => { s.summaryScope = value; }, '总结类型')) : [
+            field('正文', textArea(draftText, value => { draftText = value; }, { rows: 3, maxlength: 1200 })),
+            button('更新正文和填空', () => saveText(false)),
+          ],
           slots.length ? h('div', { class: 'group' },
             h('h3', {}, '填空绑定'),
             slots.map((p, index) => field(p.hint || '填空 ' + (index + 1), select([['', '选择转盘'], ...wheelChoices(project)], p.wheel, value => {
@@ -459,23 +576,45 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
             }, '选项的后继句')))) : null,
           field('默认后继', select([[NEXT, '顺序下一句'], [END, '结局'], ...project.sentences.filter(item => item !== s).map(item => [item.id, sentenceText(item).slice(0, 45)])],
             s.next || NEXT, value => { s.next = value === NEXT ? undefined : value; }, '默认后继')),
-          i > 0 ? field('进入这句前的环节', select([['', '无'], ['stage', '阶段小结'], ['all', '全程总结']],
+          i > 0 && s.kind !== 'summary' ? field('进入这句前的环节', select([['', '无'], ['stage', '阶段小结'], ['all', '全程总结']],
             s.summary ? s.summaryScope || 'stage' : '', value => {
               s.summary = Boolean(value);
               s.summaryScope = value || undefined;
             }, '进入这句前的环节')) : null,
+          advanced(promptFields(s)),
         ],
-        foot: done(),
+        foot: [quiet('移除环节', () => {
+          const target = s.next || project.sentences[i + 1]?.id || END;
+          project.sentences.splice(i, 1);
+          for (const sentence of project.sentences) {
+            if (sentence.next === s.id) sentence.next = target;
+            for (const [key, next] of Object.entries(sentence.targets)) if (next === s.id) sentence.targets[key] = target;
+          }
+          syncTemplate();
+          view.close();
+          render();
+        }), spacer(), button('完成', () => s.kind === 'summary' ? view.close() : saveText(true), true)],
       };
     });
   }
   function applyTemplate() {
     const parsed = parseTemplate(project.template);
     const previous = project.sentences;
+    const textRows = previous.filter(row => row.kind !== 'summary');
+    const unchanged = new Map();
+    for (const row of textRows) {
+      const text = sentenceText(row);
+      if (!unchanged.has(text)) unchanged.set(text, []);
+      unchanged.get(text).push(row);
+    }
     for (let i = 0; i < parsed.length; i++) {
-      const old = previous[i];
-      const fresh = parsed[i];
-      if (old && sentenceText(old) === sentenceText(fresh)) parsed[i] = old;
+      const old = unchanged.get(sentenceText(parsed[i]))?.shift();
+      if (old) parsed[i] = old;
+    }
+    for (const [index, row] of previous.entries()) {
+      if (row.kind !== 'summary') continue;
+      const next = previous.slice(index + 1).find(item => item.kind !== 'summary' && parsed.includes(item));
+      parsed.splice(next ? parsed.indexOf(next) : Math.min(index, parsed.length), 0, row);
     }
     const valid = new Set(parsed.map(s => s.id));
     parsed.forEach(s => {
@@ -502,7 +641,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
       if (kind === 'wheel') {
         const count = w && wheelBranches(w) ? w.options.length : 0;
         const requirement = count ? `恰好 ${count} 个不同选项，与现有选项按位置对应。` : '4–10 个不同选项。';
-        const result = await generate('designWheel', { ...context, 要求: '输出 {"title":"盘名","labels":["选项"]}，' + requirement }, true, undefined, {}, project);
+        const result = await generate('designWheel', { ...context, 要求: '输出 {"title":"盘名","labels":["选项"]}，' + requirement }, true, undefined, { node: w }, project);
         if (!labelsValid(result?.labels, 2, count || 12)) throw Error('AI 返回的选项无效。');
         if (count && result.labels.length !== count) throw Error(`这个转盘有分支，需要恰好 ${count} 个选项。`);
         const title = typeof result.title === 'string' ? result.title.trim().slice(0, 80) : '';
@@ -583,7 +722,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     render();
   }
   function contentError() {
-    return project.mode === 'fill' && dirtyTemplate ? '文本已改动，请先识别括号。' : validate(project);
+    return invalidFields.size ? '请先修正高级设置里标出的值。' : project.mode === 'fill' && dirtyTemplate ? '文本已改动，请先识别括号。' : validate(project);
   }
   function submit() {
     const error = contentError();
@@ -591,173 +730,180 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     save(structuredClone(project));
     box.close();
   }
+  function syncTemplate() {
+    project.template = project.sentences.map(s => s.parts.map(p => p.id ? '（' + p.hint + '）'
+      : p.text.replace(/[\\（）()]/g, char => '\\' + char)).join('')).filter(Boolean).join('\n');
+    dirtyTemplate = false;
+  }
   function fillBlock() {
-    const file = h('input', { type: 'file', accept: '.txt,text/plain', class: 'offscreen', tabindex: -1, 'aria-hidden': 'true', onchange: async event => {
-      try {
-        const picked = event.target.files[0];
-        if (!picked) return;
-        if (picked.size > 56000) throw Error('文本文件过大。');
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(await picked.arrayBuffer());
-        if (text.length > 14000) throw Error('模板最多 14000 个字符。');
-        project.template = text;
-        dirtyTemplate = true;
-        applyTemplate();
-        show('已导入并识别括号。');
-      } catch (error) { show(error.message, true); }
-    } });
-    return h('section', { class: 'block' },
-      h('div', { class: 'block-head' }, h('h2', {}, '括号填空'),
-        h('div', { class: 'actions' }, file,
-          button('导入文本', () => file.click()),
-          button('识别括号', () => {
-            try { applyTemplate(); show('请点开各句，绑定填空用到的转盘。'); } catch (error) { show(error.message, true); }
-          }))),
-      textArea(project.template, value => { project.template = value; dirtyTemplate = true; }, { maxlength: 14000, rows: 8, placeholder: '穿过（地点）之后，我遇见了(人物)。', 'aria-label': '模板正文' }),
-      h('p', { class: 'muted' }, '括号里写提示词。在括号前加反斜杠可保留原文，例如 \\（旁白\\）。'),
-      project.sentences.length ? h('ul', { class: 'rows' }, project.sentences.map((s, i) => h('li', {},
-        h('button', { type: 'button', class: 'row-button', onclick: () => sentenceModal(s, i) },
-          h('span', { class: 'title' }, sentenceText(s)), h('span', { class: 'meta' }, sentenceMeta(s)), h('span', { class: 'enter' }, '设置'))))) : null);
+    return h('details', { class: 'advanced-settings' }, h('summary', {}, '批量编辑填空文本'),
+      textArea(project.template, value => { project.template = value; dirtyTemplate = true; },
+        { maxlength: 14000, rows: 6, 'aria-label': '模板正文' }),
+      button('识别括号', () => {
+        try { applyTemplate(); show('已更新填空列表。'); } catch (error) { show(error.message, true); }
+      }));
   }
-  let drag = null;
-  const stageOf = target => [...project.wheels, ...(project.narrations || [])].find(node => node.id === target)?.stage;
-  const nodeLabel = key => key === END ? '结局' : (nodeChoices(project).find(([node]) => node === key)?.[1] || '结局');
-  // 按编辑顺序把固定段落挂到它所指向的转盘之前，跟随分支走向。
-  function flowRows() {
-    const notes = project.narrations || [];
-    const byTarget = new Map();
-    for (const note of notes) {
-      if (!byTarget.has(note.next)) byTarget.set(note.next, []);
-      byTarget.get(note.next).push(note);
+
+  function addText(after) {
+    const fill = project.mode === 'fill';
+    openView(() => '新增文本环节', () => ({
+      body: [h('div', { class: 'actions' },
+        button(fill ? '填空句' : '固定段落', () => fill ? addSentence(after) : narrationModal(undefined, 'narration', 'stage', after)),
+        fill ? button('固定段落', () => addSentence(after, 'narration')) : null,
+        ...['stage','all'].map(scope => button(summaryTitle(scope),
+          () => fill ? addSentence(after, 'summary', scope) : narrationModal(undefined, 'summary', scope, after))))],
+      foot: done(),
+    }));
+  }
+
+  function addSentence(after, kind = 'fill', scope) {
+    const sentence = { id: id(), parts: [], branch: '', targets: {}, kind, summary: kind === 'summary', summaryScope: scope };
+    const at = after ? project.sentences.indexOf(after) + 1 : project.sentences.length;
+    project.sentences.splice(at, 0, sentence);
+    render();
+    sentenceModal(sentence, at);
+  }
+
+  const noteMap = () => new Map((project.narrations || []).map(note => [note.id, note]));
+  function noteAnchor(note) {
+    const notes = noteMap();
+    const visited = new Set([note.id]);
+    let key = note.next;
+    while (notes.has(key) && !visited.has(key)) {
+      visited.add(key);
+      key = notes.get(key).next;
     }
-    const shown = new Set();
-    const rows = [];
-    const emit = note => {
-      if (shown.has(note.id)) return;
-      shown.add(note.id);
-      for (const prior of byTarget.get(note.id) || []) emit(prior);
-      rows.push({ kind: 'note', id: note.id, note });
+    return key || END;
+  }
+
+  function textRows() {
+    if (project.mode === 'fill') return project.sentences;
+    const notes = noteMap();
+    const ordered = [];
+    const seen = new Set();
+    const visit = key => {
+      if (!notes.has(key) || seen.has(key)) return;
+      seen.add(key);
+      for (const prior of notes.values()) if (prior.next === key) visit(prior.id);
+      ordered.push(notes.get(key));
     };
-    for (const w of project.wheels) {
-      for (const note of byTarget.get(w.id) || []) emit(note);
-      rows.push({ kind: 'wheel', id: w.id, wheel: w });
+    for (const target of [...project.wheels.map(w => w.id), END]) {
+      for (const note of notes.values()) if (note.next === target) visit(note.id);
     }
-    for (const note of notes) emit(note);
-    return rows;
+    for (const note of notes.values()) visit(note.id);
+    return ordered;
   }
-  function placeNote(note, target) {
-    if (!target || target === note.id) return;
-    const stage = stageOf(target);
-    redirectStoryNode(project, note.id, note.next);
-    if (!(project.narrations || []).includes(note)) (project.narrations ||= []).push(note);
-    redirectStoryNode(project, target, note.id);
-    note.next = target;
-    if (stage) note.stage = stage;
-  }
-  const moveWheel = (index, delta) => {
-    const to = index + delta;
-    if (to < 0 || to >= project.wheels.length) return;
-    const [moved] = project.wheels.splice(index, 1);
-    project.wheels.splice(to, 0, moved);
-    render();
-  };
-  const startDrag = (event, kind, key) => {
-    drag = { kind, id: key };
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', key);
-    event.currentTarget.classList.add('dragging');
-  };
-  const endDrag = () => {
-    drag = null;
-    for (const row of root.querySelectorAll('.drag-row')) row.classList.remove('dragging', 'drop-before', 'drop-after');
-  };
-  const dragOver = event => {
-    if (!drag) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    const row = event.currentTarget;
-    const rect = row.getBoundingClientRect();
-    const after = event.clientY > rect.top + rect.height / 2;
-    for (const item of root.querySelectorAll('.drag-row')) item.classList.remove('drop-before', 'drop-after');
-    row.classList.add(after ? 'drop-after' : 'drop-before');
-  };
-  const dragLeave = event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.classList.remove('drop-before', 'drop-after');
-  };
-  function dropRow(event, kind, key) {
-    event.preventDefault();
-    const moved = drag;
-    if (!moved) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const after = event.clientY > rect.top + rect.height / 2;
-    drag = null;
-    if (moved.id === key) return render();
-    if (moved.kind === 'wheel') {
-      const from = project.wheels.findIndex(w => w.id === moved.id);
-      if (from < 0) return render();
-      let position;
-      if (kind === 'wheel') {
-        position = project.wheels.findIndex(w => w.id === key) + (after ? 1 : 0);
-      } else {
-        const rows = flowRows();
-        const at = rows.findIndex(row => row.kind === 'note' && row.id === key);
-        const next = rows.slice(at + (after ? 1 : 0)).find(row => row.kind === 'wheel');
-        position = next ? project.wheels.indexOf(next.wheel) : project.wheels.length;
+
+  function reorder(kind, item, target, after) {
+    if (item === target) return;
+    if (kind === 'note') {
+      const anchor = noteAnchor(target);
+      const originalAnchor = noteAnchor(item);
+      const group = textRows().filter(note => noteAnchor(note) === anchor && (note.branchOption || '') === (target.branchOption || ''));
+      const ordered = group.filter(note => note !== item);
+      ordered.splice(ordered.indexOf(target) + Number(after), 0, item);
+      const oldNext = item.next;
+      const changesGroup = originalAnchor !== anchor || (item.branchOption || '') !== (target.branchOption || '');
+      // Move the ordered chain as a group, keeping option links to specific nodes.
+      const previousFirst = group[0];
+      item.branchOption = target.branchOption;
+      item.anchor = anchor;
+      if (changesGroup) {
+        if (project.start === item.id) project.start = oldNext;
+        for (const w of project.wheels) for (const option of w.options) {
+          if (option.followOrder && option.to === item.id) option.to = oldNext;
+        }
       }
-      const [wheel] = project.wheels.splice(from, 1);
-      if (from < position) position--;
-      project.wheels.splice(Math.max(0, Math.min(position, project.wheels.length)), 0, wheel);
+      for (const note of project.narrations) {
+        if (note !== item && note.next === item.id && note.followOrder !== false) note.next = oldNext;
+      }
+      ordered.forEach((note, index) => {
+        if (note.followOrder !== false) note.next = ordered[index + 1]?.id || anchor;
+      });
+      const first = ordered[0];
+      if (previousFirst && previousFirst !== first) {
+        if (project.start === previousFirst.id) project.start = first.id;
+        for (const w of project.wheels) for (const option of w.options) {
+          if ((option.followOrder !== false || option.id === target.branchOption) && option.to === previousFirst.id) option.to = first.id;
+        }
+      }
+      if (originalAnchor !== anchor) item.stage = project.wheels.find(w => w.id === anchor)?.stage;
     } else {
-      const note = (project.narrations || []).find(item => item.id === moved.id);
-      const rows = flowRows();
-      const at = rows.findIndex(row => row.kind === kind && row.id === key);
-      if (note && at >= 0) {
-        const next = rows[at + (after ? 1 : 0)];
-        placeNote(note, next ? next.id : END);
-      }
+      const list = kind === 'wheel' ? project.wheels : project.sentences;
+      const first = list[0]?.id;
+      const followStart = kind === 'wheel' && project.startFollowsOrder !== false &&
+        (project.start === first || project.start === withLeadingText(first));
+      list.splice(list.indexOf(item), 1);
+      list.splice(list.indexOf(target) + Number(after), 0, item);
+      if (kind === 'wheel') {
+        if (followStart) project.start = withLeadingText(list[0].id);
+        connectFollowing();
+      } else syncTemplate();
     }
     render();
+    root.querySelector('[data-sort="' + item.id + '"] .drag-grip')?.focus({ preventScroll: true });
   }
-  const moveNoteStep = (note, rows, at, delta) => {
-    const target = delta < 0 ? rows[at - 1]?.id : (rows[at + 2]?.id || END);
-    if (!target) return;
-    placeNote(note, target);
-    render();
-  };
-  const wheelRow = w => {
-    const index = project.wheels.indexOf(w);
-    return h('li', {
-      class: 'drag-row',
-      draggable: 'true',
-      ondragstart: event => startDrag(event, 'wheel', w.id),
-      ondragend: endDrag,
-      ondragover: dragOver,
-      ondragleave: dragLeave,
-      ondrop: event => dropRow(event, 'wheel', w.id),
-    },
-      h('span', { class: 'drag-grip', 'aria-hidden': 'true', title: '拖动调整顺序' }, '≡'),
-      h('button', { type: 'button', class: 'row-button', onclick: () => wheelModal(w) },
-        h('span', { class: 'title' }, w.title || '未命名转盘'), h('span', { class: 'meta' }, wheelMeta(w)), h('span', { class: 'enter' }, '设置')),
-      h('span', { class: 'move-buttons' },
-        quiet('↑', () => moveWheel(index, -1), { 'aria-label': '上移「' + (w.title || '转盘') + '」', title: '上移', disabled: index === 0 }),
-        quiet('↓', () => moveWheel(index, 1), { 'aria-label': '下移「' + (w.title || '转盘') + '」', title: '下移', disabled: index === project.wheels.length - 1 })));
-  };
-  const noteRow = (note, rows, at) => h('li', {
-    class: 'drag-row',
-    draggable: 'true',
-    ondragstart: event => startDrag(event, 'note', note.id),
-    ondragend: endDrag,
-    ondragover: dragOver,
-    ondragleave: dragLeave,
-    ondrop: event => dropRow(event, 'note', note.id),
-  },
-    h('span', { class: 'drag-grip', 'aria-hidden': 'true', title: '拖动调整位置' }, '≡'),
-    h('button', { type: 'button', class: 'row-button', onclick: () => narrationModal(note) },
-      h('span', { class: 'title' }, note.kind === 'summary' ? narrationTitle(note) : note.text.trim() || '（空段落）'),
-      h('span', { class: 'meta' }, (note.kind === 'summary' ? '小结环节' : '固定段落') + ' · 下一步：' + nodeLabel(note.next)),
-      h('span', { class: 'enter' }, '编辑')),
-    h('span', { class: 'move-buttons' },
-      quiet('↑', () => moveNoteStep(note, rows, at, -1), { 'aria-label': '上移固定段落', title: '上移', disabled: at === 0 }),
-      quiet('↓', () => moveNoteStep(note, rows, at, 1), { 'aria-label': '下移固定段落', title: '下移', disabled: at === rows.length - 1 })));
+
+  function grip(kind, list, item, label) {
+    let picked;
+    let marker;
+    let after;
+    const clear = () => {
+      marker?.classList.remove('drop-before', 'drop-after');
+      marker = undefined;
+    };
+    const control = h('button', { type: 'button', class: 'ghost drag-grip',
+      'aria-label': '拖动排序 ' + label + '，也可用方向键移动',
+      onkeydown: event => {
+        const direction = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+        const target = direction && list[list.indexOf(item) + direction];
+        if (target) { event.preventDefault(); reorder(kind, item, target, direction > 0); }
+      },
+      onpointerdown: event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        picked = event.pointerId;
+        control.setPointerCapture(picked);
+      },
+      onpointermove: event => {
+        if (event.pointerId !== picked) return;
+        const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-sort]');
+        clear();
+        const modal = control.closest('.modal-body');
+        const viewport = modal?.getBoundingClientRect();
+        if (viewport && event.clientY > viewport.bottom - 28) modal.scrollTop += 12;
+        else if (viewport && event.clientY < viewport.top + 28) modal.scrollTop -= 12;
+        if (!hit || hit.dataset.kind !== kind || hit.dataset.sort === item.id) return;
+        marker = hit;
+        const rect = hit.getBoundingClientRect();
+        after = event.clientY > rect.top + rect.height / 2;
+        marker.classList.add(after ? 'drop-after' : 'drop-before');
+      },
+      onpointerup: event => {
+        if (event.pointerId !== picked) return;
+        picked = undefined;
+        const target = list.find(row => row.id === marker?.dataset.sort);
+        clear();
+        if (target) reorder(kind, item, target, after);
+      },
+      onlostpointercapture: () => { picked = undefined; clear(); },
+    }, '⠿');
+    return control;
+  }
+  function layoutRow(kind, list, item, title, detail, edit, insert) {
+    return h('li', { class: 'drag-row', 'data-sort': item.id, 'data-kind': kind },
+      grip(kind, list, item, title),
+      h('button', { type: 'button', class: 'row-button', onclick: edit, title },
+        h('span', { class: 'editor-row-copy' }, title, h('span', { class: 'meta' }, '　' + detail))),
+      quiet('＋', insert, { class: 'ghost row-insert', 'aria-label': '在下方添加', title: '在下方添加' }));
+  }
+  function editorList(key, title, rows, add) {
+    return h('section', { class: 'block editor-list' },
+      h('div', { class: 'block-head' }, h('h2', {}, title), h('div', { class: 'actions' },
+        quiet('＋', add, { 'aria-label': '添加' + title, disabled: pending }),
+        quiet(expanded[key] ? '▾' : '▸', () => { expanded[key] = !expanded[key]; render(); },
+          { 'aria-label': (expanded[key] ? '收起' : '展开') + title, 'aria-expanded': String(expanded[key]) }))),
+      expanded[key] ? (rows.length ? h('ul', { class: 'rows' }, rows) : h('p', { class: 'muted' }, '暂无' + title)) : null);
+  }
   function render() {
     mount(root,
       h('ol', { class: 'wizard-steps', 'aria-label': '项目设置步骤' },
@@ -770,26 +916,33 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
           migrateStoryIntros(project);
           render();
         }, '项目类型')),
-        field('项目简介', textArea(project.premise, value => { project.premise = value; }, { maxlength: 400, rows: 3 })),
-        h('div', { class: 'actions' }, button('AI 创作', aiModal, false, pending))) : null,
+        field('项目简介', textArea(project.premise, value => { project.premise = value; }, { maxlength: 400, rows: 3 }))) : null,
       step === 1 ? [
-        project.mode !== 'fill' ? field(project.mode === 'story' ? '预制故事开头' : '初始设定',
+        h('div', { class: 'actions' }, button('AI 创作', aiModal, false, pending), button('高级设置', promptModal)),
+        project.mode !== 'fill' ? field(project.mode === 'story' ? '故事开头' : '初始设定',
           textArea(project.opening || '', value => { project.opening = value; }, { maxlength: 1200, rows: 3 })) : null,
-        h('section', { class: 'block' },
-          h('div', { class: 'block-head' }, h('h2', {}, '转盘与走向'), h('div', { class: 'actions' },
-            button('AI 创作', aiModal, false, pending),
-            button('添加', addNodeModal, false, pending))),
-          project.mode === 'fill' ? null : field('起始节点', select(nodeChoices(project), project.start, value => { project.start = value; }, '起始节点')),
-          (() => {
-            const rows = project.mode === 'fill' ? project.wheels.map(wheel => ({ kind: 'wheel', wheel })) : flowRows();
-            return rows.length ? h('ul', { class: 'rows' }, rows.map((row, at) =>
-              row.kind === 'wheel' ? wheelRow(row.wheel) : noteRow(row.note, rows, at)))
-              : h('p', { class: 'muted' }, '还没有转盘。');
-          })()),
-        project.mode === 'fill' ? fillBlock() : null,
+        project.mode !== 'fill' ? field('起始节点', select([[NEXT, '随顺序'], ...nodeChoices(project)],
+          project.startFollowsOrder !== false && project.start === withLeadingText(project.wheels[0]?.id) ? NEXT : project.start,
+          value => {
+            project.startFollowsOrder = value === NEXT;
+            project.start = value === NEXT ? withLeadingText(project.wheels[0]?.id) : value;
+          }, '起始节点')) : null,
+        editorList('wheel', '转盘', project.wheels.map(w => layoutRow('wheel', project.wheels, w, w.title || '未命名转盘',
+          wheelMeta(w), () => wheelModal(w), () => { insertAfter = w.id; addWheelModal(); })),
+        () => { insertAfter = ''; addWheelModal(); }),
+        (() => {
+          const rows = textRows();
+          return editorList('text', '文本', rows.map((item, i) => project.mode === 'fill'
+            ? layoutRow('sentence', rows, item, sentenceText(item) || (item.summary ? summaryTitle(item.summaryScope) : '未填写文本'),
+              sentenceMeta(item), () => sentenceModal(item, i), () => addText(item))
+            : layoutRow('note', rows, item, item.kind === 'summary' ? narrationTitle(item) : item.text,
+              '绑定到 ' + (nodeChoices(project).find(([key]) => key === noteAnchor(item))?.[1] || '结局'),
+              () => narrationModal(item), () => addText(item))), () => addText());
+        })(),
+        project.mode === 'fill' && expanded.text ? fillBlock() : null,
       ] : null,
       step === 2 ? h('section', { class: 'block' },
-        h('div', { class: 'actions' }, button('编辑 AI 提示词', promptModal)),
+        h('div', { class: 'actions' }, button('高级设置', promptModal)),
         toggle('允许反悔重转', '每个转盘在确认抽取结果前可手动重转一次。', project.settings.undo, value => { project.settings.undo = value; }),
         project.mode === 'fill' ? toggle('用 AI 润色每句填空', '保留抽中的词，润色失败时保留原句。', project.settings.polish, value => { project.settings.polish = value; }) : null) : null);
     box.setFoot(button(step ? '上一步' : '取消', () => {
@@ -798,12 +951,19 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
       show('');
     }, false, pending), spacer(), step === 2 ? button(pending ? '保存中…' : '保存项目', submit, true, pending) :
       button('下一步', () => {
-        const error = step === 0 ? (!project.name.trim() && '请输入项目名称。') : contentError();
+        const error = step === 0 ? '' : contentError();
         if (error) return show(error, true);
         step++;
         show('');
         root.parentElement.scrollTop = 0;
       }, true, pending));
+    rowObserver.disconnect();
+    for (const copy of root.querySelectorAll('.editor-row-copy')) rowObserver.observe(copy);
+  }
+  for (const w of project.wheels) {
+    if (w.options.every(o => o.followOrder == null && o.to === followingWheel(w))) {
+      w.options.forEach(o => { o.followOrder = true; });
+    }
   }
   render();
   return { close: () => { view?.close(); box.close(); } };

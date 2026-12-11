@@ -82,19 +82,26 @@ body:has(.game-page){display:grid;grid-template-rows:auto minmax(0,1fr);height:1
   scroll-snap-type:y mandatory;overscroll-behavior:contain;border:1px solid var(--line);border-radius:14px;scrollbar-width:none}
 .play-track::-webkit-scrollbar,.text-slide::-webkit-scrollbar{display:none}
 .wheel-track{background:#f8f7f5;overflow-anchor:none}
-.wheel-slide{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
-  padding:8px 12px;text-align:center;scroll-snap-align:start}
+.wheel-slide{
+  --wheel-title:24px;--wheel-result:38px;--wheel-controls:36px;
+  --wheel-extra:33px;--wheel-status:26px;--wheel-probabilities:36px;
+  position:relative;height:100%;display:grid;
+  grid-template-rows:minmax(0,1fr) var(--wheel-extra) var(--wheel-status) var(--wheel-probabilities);
+  gap:4px;padding:8px 12px;text-align:center;scroll-snap-align:start;min-width:0
+}
+.wheel-slide>h2{align-self:center}
 .wheel-slide h2{font-size:clamp(15px,2.2vw,20px)}
-.wheel-slide:has(.wheel-share) h2{padding-inline:38px}
-.ghost.wheel-share{position:absolute;top:8px;right:8px;height:32px;width:32px;padding:0;font-size:20px}
-.wheel-dial{display:grid;place-items:center;container-type:size;flex:1;min-height:0;width:100%}
-.wheel-stack{display:grid;grid-template-rows:24px auto 38px 36px;justify-items:center;gap:6px;width:min(100cqw,420px)}
-.wheel-stack h2,.wheel-result{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.wheel-stack h2{white-space:nowrap;line-height:1.2}
-.wheel-stack .wheel-result{font-size:clamp(14px,1.9vw,19px);line-height:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
-.wheel-slide:has(.wheel-share) .wheel-stack h2{padding:0}
-.wheel-wrap{position:relative;width:min(100%,max(34px,calc(100cqh - 118px)));aspect-ratio:1}
+.ghost.wheel-share{position:absolute;top:8px;right:8px;height:32px;width:32px;padding:0;font-size:20px;z-index:2}
+.wheel-dial{display:grid;grid-template-rows:var(--wheel-title) minmax(0,1fr) var(--wheel-result) var(--wheel-controls);
+  justify-items:center;align-items:center;min-width:0;min-height:0;gap:4px}
+.wheel-dial h2,.wheel-result{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.wheel-dial h2{white-space:nowrap;line-height:1.2;padding-inline:34px}
+.wheel-dial .wheel-result{font-size:clamp(14px,1.9vw,19px);line-height:1.15;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.wheel-viewport{container-type:size;width:100%;height:100%;min-height:0;display:grid;place-items:center}
+.wheel-wrap{position:relative;aspect-ratio:1}
+.wheel-viewport .wheel-wrap{width:min(100cqw,100cqh,420px)}
 .wheel-wrap canvas{display:block;width:100%;height:100%}
+.wheel-probabilities{min-width:0;overflow:auto;overscroll-behavior:contain}
 .pointer{position:absolute;left:50%;top:-5px;transform:translateX(-50%);width:18px;height:22px;background:var(--ink);
   clip-path:polygon(0 0,100% 0,50% 100%);pointer-events:none;z-index:1}
 .hub,.spin-button{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:22%;height:auto;aspect-ratio:1;
@@ -104,9 +111,9 @@ body:has(.game-page){display:grid;grid-template-rows:auto minmax(0,1fr);height:1
 .spin-button:not(:disabled):hover{background:#a52620}
 .wheel-result{min-height:1.45em;font-size:clamp(17px,2.4vw,23px);font-weight:650;overflow-wrap:anywhere}
 .wheel-actions,.wheel-extra{justify-content:center;flex:none}
-.wheel-extra{height:33px}
+.wheel-extra{min-width:0;overflow:hidden}
 .wheel-extra button{height:30px}
-.wheel-status{min-height:26px;max-height:26px;width:100%;overflow:hidden;font-size:11px;line-height:13px}
+.wheel-status{min-height:0;margin:0;width:100%;overflow:hidden;font-size:11px;line-height:13px}
 .reroll-hint{font-size:12px;color:var(--error)}
 .probabilities{display:flex;flex:none;flex-wrap:wrap;justify-content:center;gap:2px 9px;max-width:100%;color:var(--ink-2);font-size:11px;line-height:1.25}
 .probabilities li{display:flex;gap:3px;white-space:nowrap}
@@ -139,23 +146,19 @@ body:has(.game-page){display:grid;grid-template-rows:auto minmax(0,1fr);height:1
   .play{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,2fr) minmax(0,1fr);gap:8px}
   .play-track{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory}
   .wheel-slide,.text-slide{flex:0 0 100%;min-width:0}
-  .wheel-slide{padding:8px 12px}
+  .wheel-slide{padding:6px;--wheel-probabilities:0px}
   .text-track{padding:0}
   .text-track:has(.text-slide + .text-slide)::after{display:none}
   .text-slide{padding:12px 14px;border-bottom:0;border-right:1px solid var(--line);overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:none}
   .reaction-picker:has(.reaction-menu:not([hidden])){margin-bottom:48px}
-  .probabilities,.probability-tip{display:none}
+  .wheel-probabilities,.probability-tip{display:none}
 }
 @media(orientation:landscape) and (max-height:480px){
   body:has(.game-page) .top{height:38px}
   #app.game-page{margin:4px auto 5px;gap:4px}
-  .wheel-slide{padding:4px 7px;gap:2px}
+  .wheel-slide{padding:4px 7px;gap:2px;--wheel-title:19px;--wheel-result:25px;--wheel-controls:26px;--wheel-extra:27px;--wheel-status:18px;--wheel-probabilities:30px}
   .wheel-actions button{height:26px;font-size:12px}
-  .wheel-extra{height:27px}
   .wheel-extra button{height:26px}
-  .wheel-stack{grid-template-rows:19px auto 25px 26px;gap:4px}
-  .wheel-wrap{width:min(100%,max(34px,calc(100cqh - 84px)))}
-  .wheel-status{min-height:18px;max-height:18px}
   .wheel-slide h2,.wheel-result{font-size:14px}
   .probabilities:not(.dense){font-size:10px}
   .probabilities.dense{font-size:9px}
@@ -223,10 +226,17 @@ body:has(.game-page){display:grid;grid-template-rows:auto minmax(0,1fr);height:1
 .meta{font-size:13px;color:var(--ink-3);white-space:nowrap}
 .enter{font-size:13px;color:var(--ink-3)}
 .row-button:hover .enter{color:var(--ink)}
-.drag-row{position:relative;display:flex;align-items:center;gap:2px}
-.drag-row .row-button{flex:1;min-width:0}
-.drag-grip{flex:none;padding:0 3px;color:var(--ink-3);font-size:15px;line-height:1;cursor:grab;user-select:none}
-.drag-row.dragging{opacity:.45}
+.drag-row{position:relative;display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;gap:4px}
+.drag-row .row-button{min-height:0;min-width:0;padding:4px;display:block;text-align:left}
+.editor-row-copy{display:block;max-block-size:2.6em;line-height:1.3;overflow:hidden;overflow-wrap:anywhere}
+.editor-row-copy.is-clipped{mask-image:linear-gradient(to bottom,#000 0 77%,transparent 100%)}
+.editor-row-copy .meta{white-space:normal}
+.drag-row .drag-grip,.drag-row .row-insert{min-width:0;width:36px;height:36px;padding:0}
+.drag-row .drag-grip{color:var(--ink-3);font-size:19px;cursor:grab;touch-action:none;user-select:none}
+.editor-list .block-head .ghost{min-width:32px;padding-inline:6px}
+.advanced-settings{min-width:0}
+.advanced-settings>summary{cursor:pointer;color:var(--ink-2);padding-block:6px}
+.advanced-settings>div{min-width:0;margin-block:6px}
 .drag-row.drop-before::before,.drag-row.drop-after::after{content:"";position:absolute;left:0;right:0;height:2px;background:var(--ink);z-index:1}
 .drag-row.drop-before::before{top:-1px}
 .drag-row.drop-after::after{bottom:-1px}
@@ -243,7 +253,9 @@ dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line)}
 .modal-head h2{font-size:15px;font-weight:600}
 .modal-head .ghost{height:28px;padding:0 8px;font-size:18px;line-height:1}
-.modal-body{display:grid;gap:26px;align-content:start;padding:22px 20px;overflow:auto;flex:1;min-height:0;scrollbar-width:thin}
+.modal-body{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;align-content:start;padding:22px 20px;overflow:auto;overflow-x:hidden;flex:1;min-height:0;scrollbar-width:thin}
+.modal-body :is(.field,.group,.row,.block,.rule){min-width:0;max-width:100%}
+.modal-body :is(.row,.actions,.segment){flex-wrap:wrap}
 .modal-foot{display:flex;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
 .modal-foot .grow{flex:1}
 .group{display:grid;gap:10px;align-content:start}
@@ -312,9 +324,5 @@ dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
 @media(max-width:760px) and (orientation:portrait){
   #app.game-page{width:calc(100% - 16px);margin-block:4px 6px;gap:4px}
   .play{grid-template-rows:minmax(0,2.3fr) minmax(112px,1fr);gap:6px}
-  .wheel-slide{padding:4px 6px;gap:3px}
-  .wheel-stack{grid-template-rows:20px auto 32px 36px;gap:4px}
-  .wheel-wrap{width:min(100%,max(34px,calc(100cqh - 100px)))}
-  .wheel-stack .wheel-result{line-height:1.15}
-  .wheel-status{height:24px;min-height:24px;max-height:24px;flex:none;line-height:12px}
+  .wheel-slide{padding:4px 6px;gap:3px;--wheel-title:20px;--wheel-result:32px;--wheel-status:24px}
 }
