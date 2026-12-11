@@ -19,6 +19,7 @@ function normalizeProject(project) {
   initializePrompts(project);
   project.autoStageSummary ??= true;
 }
+presets.forEach(normalizeProject);
 const key = 'turn-a-story-v1';
 const modeNames = { story: '故事续写', setting: '设定更新' };
 let storageError = '';
