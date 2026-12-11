@@ -1207,8 +1207,8 @@ function brief() {
     ...(relation ? { 关键人物: person === relation
       ? '「' + relation + '」（' + (origin !== relation && relationScopes[origin]?.渊源
         ? '真实渊源：' + origin + '——' + relationScopes[origin].渊源 : '前文只按关系称呼') +
-        '；主角一直认识此人，真名到第七学年才写出；提到此人时用「' + relation + '」或已公布的姓名，不要用「TA」「对方」「那个人」之类的代称）'
-      : person + '（原称「' + relation + '」；真名已在第七学年揭晓，直接用姓名，不要用「TA」「对方」「那个人」之类的代称）' } : {}),
+        '；主角一直认识此人，真名到第七学年才写出；只在此人真的出现在本轮场景时才写，没有就自然略过；需要时写「' + relation + '」，同一句里再次指代用「TA」，不要句句重复「' + relation + '」，也不要用「对方」「那个人」）'
+      : person + '（原称「' + relation + '」；真名已在第七学年揭晓，直接用姓名，需要再次指代时可以用「TA」，不要用「对方」「那个人」）' } : {}),
     ...(summary.length ? { 阶段归档: summary } : {}),
     最近结果: recent.map(item => ((item.title || '旁白') + ' ' + item.text).slice(0, 50)),
     设定类型: [...new Set(p.wheels.map(item => item.title.trim().slice(0, 16)))].slice(0, 12),
@@ -1617,7 +1617,7 @@ function mysteryContext() {
   };
 }
 
-async function summarize(final) {
+async function summarize(final, summaryNode) {
   if (busy) return;
   const token = epoch;
   const mode = run.project.mode;
@@ -1625,16 +1625,22 @@ async function summarize(final) {
   const w = currentWheel();
   const rounds = history();
   const latest = rounds.at(-1);
-  const stage = final ? latest?.stage : mode === 'story' && w?.stage !== latest?.stage ? latest?.stage || w?.summaryStage : w?.summaryStage;
+  const full = summaryNode?.scope === 'all';
+  const stage = full ? undefined : final || summaryNode ? latest?.stage
+    : mode === 'story' && w?.stage !== latest?.stage ? latest?.stage || w?.summaryStage : w?.summaryStage;
   const lastSummary = run.log.findLastIndex(item => item.kind === 'summary');
-  const relevant = stage ? rounds.slice(rounds.findLastIndex(item => item.stage !== stage) + 1) :
-    run.log.slice(lastSummary + 1).filter(item => item.kind === 'round');
+  const sinceSummary = run.log.slice(lastSummary + 1);
+  const relevant = full ? rounds : summaryNode ? sinceSummary.filter(item => item.kind === 'round')
+    : stage ? rounds.slice(rounds.findLastIndex(item => item.stage !== stage) + 1)
+      : sinceSummary.filter(item => item.kind === 'round');
   const stageFacts = relevant.map(item => {
     const key = run.project.wheels.find(wheel => wheel.id === item.wheel);
     return (key?.fieldLabel || key?.part || key?.title || item.text) + ' · ' + item.title;
   });
-  const fallback = mode === 'fill' ? run.log.filter(i => i.kind === 'sentence').map(i => i.text).join('\n') :
-    stage && !final ? stageFacts.join('、') :
+  const filled = mode === 'fill' ? (summaryNode && !full ? sinceSummary : run.log)
+    .filter(item => item.kind === 'sentence').map(item => item.text) : [];
+  const fallback = mode === 'fill' ? filled.join('\n') :
+    summaryNode || stage && !final ? stageFacts.join('、') :
     mode === 'setting' ? [...run.log.filter(item => item.kind === 'summary' && item.stage).map(item => item.title + ' · ' + item.text), ...run.entries].join('\n') || history().map(i => i.title).join(' → ') :
       '这一路遇到了：' + history().map(i => i.title).join(' → ') + '。';
   const existing = final ? run.final : run.log.find(item => item.kind === 'summary' && item.node === node);
@@ -1644,7 +1650,7 @@ async function summarize(final) {
     .map(item => [item.fieldLabel || '身份', run.results[item.id].label]));
   const fixed = storyStage ? fixedStoryContext(final ? run.log : run.log.filter(item => !stage || item.stage === stage)) : {};
   const background = storyStage && !final && stage ? (run.project.stageBackgrounds?.[stage] || '').slice(0, 110) : '';
-  const yearRequest = storyStage && !final ? yearSummaryRequest(run.project, run.log, stage) : null;
+  const yearRequest = storyStage && !final && !summaryNode ? yearSummaryRequest(run.project, run.log, stage) : null;
   const mystery = final && mysteryContext();
   const mysteryRequest = mystery ? { kind: 'finalSummary', input: { ...mystery, 文风: run.project.finalTone }, max: 650 } : null;
   const request = yearRequest || mysteryRequest || (final ? run.finalRequest : existing?.request) || (storyStage ? {
@@ -1660,14 +1666,16 @@ async function summarize(final) {
       已出场角色: [...new Set(run.project.wheels.filter(item => item.part === '角色' && run.results[item.id])
         .map(item => run.results[item.id].label))].slice(-8),
       最近结果: history().slice(-6).map(item => (item.title + ' ' + item.text).slice(0, 50)),
-    } : { 主题: run.project.premise.slice(0, 140), 阶段: stage || '阶段回顾',
+    } : { 主题: run.project.premise.slice(0, 140), 阶段: full ? '全程回顾' : stage || '阶段回顾',
       ...(background ? { 故事背景: background } : {}), ...fixed,
       阶段素材: relevant.map((item, i) => stageFacts[i] + (item.generated ? '：' + item.text.slice(0, 95) : ''))
         .join('\n').slice(0, fixed.固定段落 ? 830 : background ? 1200 : 1350) },
     max: 600,
   } : {
     kind: stage && !final ? 'stage' : 'summary',
-    input: { ...brief(), 阶段: stage || (final ? '结局' : '分支汇合'), ...(stage ? { 阶段事实: stageFacts } : {}) },
+    input: { ...brief(), 阶段: full ? '全程回顾' : stage || (final ? '结局' : '分支汇合'),
+      ...(summaryNode ? { 阶段事实: (mode === 'fill' ? filled : stageFacts).join('\n').slice(-700) }
+        : stage ? { 阶段事实: stageFacts } : {}) },
     max: stage && !final ? 80 : undefined,
   });
   function put(text, failed, generated = false) {
@@ -1677,7 +1685,8 @@ async function summarize(final) {
       run.finalGenerated = generated;
       run.finalRequest = request;
     } else {
-      const summary = { kind: 'summary', title: stage ? stage + '小结' : '阶段小结', text: text || '路线汇合。', node, stage, failed,
+      const summary = { kind: 'summary', title: summaryNode?.title || (full ? '全程总结' : stage ? stage + '小结' : '阶段小结'),
+        text: text || '路线汇合。', node, stage, failed,
         reaction: existing?.reaction,
         animation: 'summary-' + node, generated, request };
       const index = run.log.findIndex(item => item.kind === 'summary' && item.node === node);
@@ -1687,7 +1696,7 @@ async function summarize(final) {
     }
     persist();
   }
-  const canGenerate = configured() && (mode !== 'fill' || run.settings.polish && !final);
+  const canGenerate = configured() && (mode !== 'fill' || Boolean(summaryNode) || run.settings.polish && !final);
   if (!existing) put(fallback, canGenerate);
   if (!canGenerate) return play();
   busy = true;
@@ -1751,7 +1760,7 @@ async function prepare(advanceSentence = false) {
   // 学年衔接旁白排在前一学年小结之后：先收束上一阶段，再显示衔接段落。
   const pendingNote = notes.find(item => item.id === run.node);
   const finishedStage = history().at(-1)?.stage;
-  if (pendingNote && run.project.mode === 'story' && finishedStage && pendingNote.stage !== finishedStage &&
+  if (pendingNote && pendingNote.kind !== 'summary' && run.project.mode === 'story' && finishedStage && pendingNote.stage !== finishedStage &&
       !run.log.some(item => item.kind === 'summary' && item.stage === finishedStage)) {
     const token = epoch;
     await summarize(false);
@@ -1760,7 +1769,15 @@ async function prepare(advanceSentence = false) {
   }
   let noted = false;
   for (let note = notes.find(item => item.id === run.node); note; note = notes.find(item => item.id === run.node)) {
-    run.log.push({ kind: 'narration', text: note.text, stage: note.stage, node: note.id });
+    if (note.kind === 'summary') {
+      if (!run.log.some(item => item.kind === 'summary' && item.node === note.id)) {
+        const token = epoch;
+        await summarize(false, note);
+        if (token !== epoch || run.node !== note.id) return;
+      }
+    } else {
+      run.log.push({ kind: 'narration', text: note.text, stage: note.stage, node: note.id });
+    }
     run.node = note.next;
     noted = true;
   }
@@ -1780,7 +1797,9 @@ async function prepare(advanceSentence = false) {
   const summarized = stageChanged
     ? run.log.some(item => item.kind === 'summary' && item.stage === previousStage)
     : run.log.some(item => item.kind === 'summary' && item.node === run.node);
-  if ((step?.summary || step?.summaryStage || stageChanged) && !summarized) await summarize(false);
+  if ((step?.summary || step?.summaryStage || stageChanged) && !summarized) {
+    await summarize(false, s?.summary ? { scope: s.summaryScope } : undefined);
+  }
   if (started !== epoch || (s || w) !== (currentSentence() || currentWheel())) return;
   if (s && !w && !run.sentence) {
     run.sentence = { raw: sentenceText(s, run.results), polished: '', failed: false };

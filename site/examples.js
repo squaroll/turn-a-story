@@ -16,43 +16,49 @@ function project(key, name, mode, premise, wheels, extra = {}) {
 
 function fillExample() {
   const staff = '主持人 导演 编剧 摄像 厨师 保安 观察员A 观察员B'.split(' ');
+  const guests = '嘉宾A 嘉宾B 嘉宾C 嘉宾D 嘉宾E 嘉宾F 嘉宾G 嘉宾H'.split(' ');
   const personalities = presets[0][1];
-  const wheels = staff.map((role, index) => makeWheel('cast-' + (index + 8), role, personalities, { group: 'staff' }));
+  // 16 个角色位各一个盘，共用一个互斥组：每局 16 种人格各出现一次。
+  const wheels = [...staff, ...guests].map((role, index) =>
+    makeWheel('cast-' + (index + 8), role, personalities, { group: 'cast' }));
+  const byRole = new Map(wheels.map(w => [w.title, w]));
+  const rotation = guests.map(role => byRole.get(role));
+  let cursor = 0;
   const names = ['登台与第一次约会', '断电与物资', '分食与守夜', '投票与直升机', '高智商生存博弈', '末日里的真心', '规则与秩序', '极限大逃亡'];
   const scenes = acts.map((lines, act) => {
     let previous = [];
+    // 通用槽只在嘉宾阵营内轮转，工作人员只从明确点名的槽位进入。
+    const used = new Set();
     return lines.map((line, index) => {
       const [body, annotation] = line.split('⚠');
       const rule = annotation?.trim().split(' ').at(-1) || '';
       const [sentence] = parseTemplate(body.trim());
       Object.assign(sentence, { id: 'scene-' + act + '-' + index, act: names[act], rule });
       const slots = sentence.parts.filter(part => part.id);
+      const bindings = slots.map((slot, i) => {
+        const prior = rule === 'prevLast' ? previous.at(-1) : rule === 'prevAll' ? previous[i] : null;
+        return prior || (slot.hint !== '任意' ? { kind: 'fixed', hint: slot.hint, wheel: byRole.get(slot.hint).id } : null);
+      });
+      const taken = new Set(bindings.filter(Boolean).map(slot => slot.wheel));
+      for (const key of taken) used.add(key);
       slots.forEach((slot, i) => {
         slot.id = sentence.id + '-slot-' + i;
-        const prior = rule === 'prevLast' ? previous.at(-1) : rule === 'prevAll' ? previous[i] : null;
-        if (prior) {
-          slot.kind = prior.kind;
-          slot.wheel = prior.wheel;
-          slot.hint = prior.hint;
-        } else if (slot.hint !== '任意') {
-          slot.kind = 'fixed';
-          slot.wheel = wheels.find(w => w.title === slot.hint).id;
-        } else {
-          slot.kind = 'faction';
-          slot.hint = '嘉宾阵营';
-          const w = makeWheel(slot.id + '-guest', '嘉宾阵营', personalities);
-          slot.wheel = w.id;
-          const distinct = rule === 'diff' ? slots.slice(0, i) :
-            rule === 'diffTail' && i === slots.length - 1 ? slots.slice(-2, -1) : [];
-          for (const earlier of distinct) {
-            if (earlier.kind !== 'faction') continue;
-            for (const option of wheels.find(item => item.id === earlier.wheel).options) {
-              w.rules.push({ when: [{ wheel: earlier.wheel, option: option.id }],
-                reject: [w.options.find(item => item.label === option.label).id] });
-            }
-          }
-          wheels.push(w);
+        const binding = bindings[i];
+        if (binding) {
+          Object.assign(slot, { kind: binding.kind, hint: binding.hint, wheel: binding.wheel });
+          return;
         }
+        const ordered = [...rotation.slice(cursor), ...rotation.slice(0, cursor)];
+        let pick = ordered.find(cand => !taken.has(cand.id) && !used.has(cand.id));
+        if (!pick) {
+          used.clear();
+          pick = ordered.find(cand => !taken.has(cand.id));
+        }
+        slot.kind = 'any';
+        slot.wheel = pick.id;
+        cursor = (rotation.indexOf(pick) + 1) % rotation.length;
+        used.add(pick.id);
+        taken.add(pick.id);
       });
       previous = slots;
       return sentence;

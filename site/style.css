@@ -296,3 +296,26 @@ dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
   .option-row select{flex:1;width:auto}
   .row-button,.row-item{flex-wrap:wrap;row-gap:2px}
 }
+@media(max-width:760px),(orientation:landscape) and (max-height:480px){
+  dialog,dialog.wide{width:calc(100% - 24px);max-height:84dvh;margin:auto}
+  .modal-head,.modal-foot{flex:none;padding:10px 12px}
+  .modal-head h2{min-width:0;overflow-wrap:anywhere}
+  .modal-body{gap:16px;padding:14px 12px;overscroll-behavior:contain;overflow-wrap:anywhere}
+  .modal-body>*{min-width:0}
+  .modal-body .row:not(.option-row),.modal-foot,.modal-body .block-head{flex-wrap:wrap}
+  .modal-body .meta{white-space:normal}
+  .modal-body .field :is(input:not([type=checkbox]):not([type=file]),textarea,select),.modal-body .option-row :is(input,select){font-size:16px}
+  .modal-body .row-button .meta{flex:1 1 100%;order:1}
+  .modal-body .block{gap:12px;padding-block:16px}
+  .wizard-steps{margin-bottom:12px}
+}
+@media(max-width:760px) and (orientation:portrait){
+  #app.game-page{width:calc(100% - 16px);margin-block:4px 6px;gap:4px}
+  .play{grid-template-rows:minmax(0,2.3fr) minmax(112px,1fr);gap:6px}
+  .wheel-slide{padding:4px 6px;gap:3px}
+  .wheel-stack{grid-template-rows:auto auto minmax(20px,auto) auto;gap:4px}
+  .wheel-wrap{width:min(100%,max(34px,calc(100cqh - 94px)))}
+  .wheel-stack .wheel-result{line-height:1.15}
+  .wheel-status{min-height:18px;max-height:18px}
+  .wheel-status:empty,.wheel-extra:empty,.wheel-actions:empty{display:none}
+}

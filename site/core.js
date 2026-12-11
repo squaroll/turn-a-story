@@ -128,7 +128,7 @@ export function validate(project) {
   }
   const fill = project.mode === 'fill';
   const notes = fill ? [] : project.narrations || [];
-  if (notes.some(note => !note.text?.trim())) return '请填写固定段落的正文。';
+  if (notes.some(note => note.kind !== 'summary' && !note.text?.trim())) return '请填写固定段落的正文。';
   const nodes = fill ? project.sentences : [...project.wheels, ...notes];
   if (fill && (!nodes.length || !nodes.some(s => s.parts.some(p => p.id)))) return '请添加至少一个括号填空。';
   if (fill) for (const s of nodes) {
@@ -162,7 +162,8 @@ export function validate(project) {
   const routeError = visit(start);
   if (routeError || visited.size === nodes.length) return routeError;
   const unreachable = nodes.filter(node => !visited.has(node.id));
-  const labels = unreachable.slice(0, 3).map(node => '「' + (node.title || node.text?.trim().slice(0, 20) || '固定正文') + '」');
+  const labels = unreachable.slice(0, 3).map(node => '「' + (node.title || node.text?.trim().slice(0, 20) ||
+    (node.kind === 'summary' ? '阶段小结' : '固定正文')) + '」');
   return `${labels.join('、')}${unreachable.length > labels.length ? `等 ${unreachable.length} 项` : ''}从起点无法到达。请检查前一节点的跳转。`;
 }
 
