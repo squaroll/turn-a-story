@@ -1,8 +1,8 @@
 import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit } from './core.c4898cbba9ac.js';
 import { drawWheelArtwork } from './wheel-art.c2d709bf5ac9.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.b57e21ae503e.js';
-import { examples, repairSchoolEventRoutes } from './examples.ab86087a94f3.js';
-import { revealPools, relationScopes } from './example-data.3037bfcb8e21.js';
+import { examples, repairSchoolEventRoutes } from './examples.a628927d8c4c.js';
+import { revealPools, relationScopes } from './example-data.4bb84aeb0f0c.js';
 import { openShareCard, shareText } from './share.f9a69b1fcc30.js';
 import { polishArticle } from './article.5014be606fb1.js';
 import { editProject } from './editor.2347549f13ca.js';
@@ -1699,13 +1699,15 @@ function revealOptionContext(saved) {
     [item.title, item.text].some(value => value?.includes(relation)));
   const explicitClues = relevant.flatMap(item => (item.text || '').match(
     /(?:TA|关键人物|对方|那个人|你们)(?:和你|与你|原来|其实|一直|都是|也是|是|同为|同属){0,3}(?:同班|同届|同桌|同年级|你的同学|同学|你的学长|学长|高年级)/gi) || []);
-  const explicitRelation = /学长|高年级|同学|同班|同届|同桌|同年级/.test(relation) ? relation : explicitClues.join(' ');
+  const explicitRelation = /学长|学姐|高年级|同学|同班|同届|同桌|同年级|同窗|学弟|学妹|低年级/.test(relation) ? relation : explicitClues.join(' ');
   // 关系盘抽中的是一层身份渊源：预制关系直接查表，玩家自己改过的关系按文字推断。
   const scope = relationScopes[relation];
-  const senior = /学长|高年级/.test(explicitRelation);
-  const peer = !senior && /同学|同班|同届|同桌|同年级/.test(explicitRelation);
-  const pools = scope ? scope.池 : senior ? ['高年级'] : peer ? ['同届'] : Object.keys(revealPools);
-  const range = scope ? scope.范围 : senior ? '比主角年级高的学生' : peer ? '与主角同届的学生' : '主角在校期间认识的人';
+  const senior = /学长|学姐|高年级/.test(explicitRelation);
+  const junior = /学弟|学妹|低年级/.test(explicitRelation);
+  const peer = !senior && !junior && /同学|同班|同届|同桌|同年级|同窗/.test(explicitRelation);
+  const pools = scope ? scope.池 : senior ? ['高年级'] : junior ? ['低年级'] : peer ? ['同届'] : Object.keys(revealPools);
+  const range = scope ? scope.范围 : senior ? '比主角年级高的学生' : junior ? '比主角年级低的学生'
+    : peer ? '与主角同届的学生' : '主角在校期间认识的人';
   const candidates = [...new Set(pools.flatMap(key => revealPools[key] || []))];
   return {
     已确认关系: relation,

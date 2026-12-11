@@ -1,5 +1,5 @@
 import { END, wheel, presets, parseTemplate, shortLabels, validate } from './core.c4898cbba9ac.js';
-import { acts, prologueOptions, firstYearRoles, lifeOptions, revealDefaults, interactions, lifeBranches } from './example-data.3037bfcb8e21.js';
+import { acts, prologueOptions, firstYearRoles, lifeOptions, revealDefaults, interactions, lifeBranches } from './example-data.4bb84aeb0f0c.js';
 
 // Keep node and option IDs stable across reloads and builds.
 function makeWheel(key, title, labels, fields = {}) {
