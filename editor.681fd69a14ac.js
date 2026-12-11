@@ -1,6 +1,6 @@
 import { END, NEXT, id, wheel, equalWeights, parseTemplate, sentenceText, shortLabels, validate, narrationLimit, redirectStoryNode, migrateStoryIntros } from './core.c4898cbba9ac.js';
-import { wheelFromPreset } from './preset-library.b57e21ae503e.js';
-import { generate, projectPrompt, promptLimit, promptStages } from './ai.e8773357bc1f.js';
+import { wheelFromPreset } from './preset-library.5b30c8a81384.js';
+import { generate, projectPrompt, promptLimit, promptStages } from './ai.7710b12930f3.js';
 import { h, button, quiet, field, toggle, input, select, segmented, modal, mount } from './ui.85179200235b.js';
 
 const modes = [['fill', '括号填空'], ['story', '故事续写'], ['setting', '设定更新']];

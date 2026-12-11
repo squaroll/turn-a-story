@@ -1,5 +1,5 @@
 import { END, wheel, presets, parseTemplate, shortLabels, validate } from './core.c4898cbba9ac.js';
-import { acts, prologueOptions, firstYearRoles, lifeOptions, revealDefaults, interactions, lifeBranches } from './example-data.4bb84aeb0f0c.js';
+import { acts, prologueOptions, firstYearRoles, lifeOptions, revealDefaults, interactions, lifeBranches, keyRelation } from './example-data.d5255f2b48d9.js';
 
 // Keep node and option IDs stable across reloads and builds.
 function makeWheel(key, title, labels, fields = {}) {
@@ -102,13 +102,14 @@ function storyExample() {
     ['wand', '魔杖', 1, '魔杖', '入学前的暑假，对角巷奥利凡德魔杖店：魔杖是入校之前挑选的'],
     ['pet', '宠物', 2, '宠物', '入学前的暑假，对角巷宠物店：宠物是入校之前领的'],
     ['house', '分院', 0, '学院', '九月一日抵达霍格沃茨，第一晚的分院仪式'],
-    ['ally', '初始关系', 6, '关键人物', '这个人会带着一层身份渊源走进你的七年：同窗、亲缘、世仇、旧债、婚约、把柄或幽灵。关系从这一刻定下，名字要等到毕业前才写进故事'],
+    ['ally', '初始关系', 6, '关键人物', '这个人从入学起就是你的死对头，表面上针锋相对。你们之间还有一层更深的渊源，名字要等到毕业前才写进故事'],
   ];
   const wheels = prologue.map(([field, title, source, fieldLabel, intro]) => makeWheel(field, title, prologueOptions[source],
     { field, fieldLabel, stage: '序章', silent: true, intro }));
   const relation = wheels.find(w => w.title === '初始关系');
-  // 初始关系定下关键人物后，此人会进入之后各学年的角色盘，能在事件里出场。
+  // 关系盘只定下更深的渊源，正文里一律称「死对头」；此人会进入之后各学年的角色盘。
   relation.link = true;
+  relation.alias = keyRelation;
   let roles = firstYearRoles;
   let stageNote = '序章';
   const yearWheels = [];
@@ -156,7 +157,7 @@ function storyExample() {
   // 关键人物的真名只对玩家保留到第七学年，主角自始至终认识此人。
   const reveal = makeWheel('ally-reveal', '关键人物真名', revealDefaults,
     { stage: '第七学年', field: 'truth', fieldLabel: '真实身份', reveal: true, identityReveal: true, live: true, link: true,
-      intro: '毕业前，该把一路陪着你的人连名带姓写进这七年里了' });
+      intro: '毕业前，该把那个一路和你针锋相对的人连名带姓写进这七年里了' });
   const ending = [
     reveal,
     makeWheel('battle-role', '决战角色', '哈利·波特 赫敏·格兰杰 罗恩·韦斯莱 纳威·隆巴顿 斯内普 金斯莱 贝拉特里克斯',
@@ -206,13 +207,13 @@ function storyExample() {
   });
   chain(ending);
   reveal.options.forEach(option => { option.to = 'note-battle'; });
-  // 序章线性推进到初始关系；关键人物的真名对玩家留到第七学年，主角一直认识此人。
+  // 序章线性推进到初始关系；真名对玩家留到第七学年，主角一直认识此人。
   wheels.slice(0, 7).forEach((w, index) => { w.options.forEach(option => { option.to = wheels[index + 1].id; }); });
   wheels.find(w => w.id === 'pet').options.forEach(option => { option.to = 'note-sorting'; });
   wheels.find(w => w.id === 'house').options.forEach(option => { option.to = 'note-wand'; });
   relation.options.forEach(option => { option.to = yearBlocks[0].role.id; });
   return project('story', '同届七年', 'story',
-    '霍格沃茨七年，你和哈利同年入学。关键人物的真身只对玩家保密到第七学年，主角一直认识这位关键人物，写法上不能出现主角不知道此人是谁；序章从入学前的家庭、天赋、魔杖和宠物写起，分院与各学年之间插入固定短旁白衔接；每年先转事件起因与参与人数，再逐个转出参与者的角色与动作，事件结果与最终结局由 AI 现场生成。',
+    '霍格沃茨七年，你和哈利同年入学。关键人物固定称「死对头」，真身只对玩家保密到第七学年，主角一直认识此人，表面上与主角敌对，写法上不能出现主角不知道此人是谁；序章从入学前的家庭、天赋、魔杖和宠物写起，分院之后用初始关系盘定下与死对头的渊源，名字到毕业前才写出；各学年之间插入固定短旁白衔接；每年先转事件起因与参与人数，再逐个转出参与者的角色与动作，事件结果与最终结局由 AI 现场生成。',
     [...wheels, ...yearWheels, ...ending], {
       opening: '开学前的最后一个夏天，你还在麻瓜世界里。录取通知书、对角巷的魔杖和宠物都发生在入校之前。',
       narrations,
