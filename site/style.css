@@ -313,9 +313,8 @@ dialog>form{display:flex;flex-direction:column;flex:1;min-height:0}
   #app.game-page{width:calc(100% - 16px);margin-block:4px 6px;gap:4px}
   .play{grid-template-rows:minmax(0,2.3fr) minmax(112px,1fr);gap:6px}
   .wheel-slide{padding:4px 6px;gap:3px}
-  .wheel-stack{grid-template-rows:auto auto minmax(20px,auto) auto;gap:4px}
-  .wheel-wrap{width:min(100%,max(34px,calc(100cqh - 94px)))}
+  .wheel-stack{grid-template-rows:20px auto 32px 36px;gap:4px}
+  .wheel-wrap{width:min(100%,max(34px,calc(100cqh - 100px)))}
   .wheel-stack .wheel-result{line-height:1.15}
-  .wheel-status{min-height:18px;max-height:18px}
-  .wheel-status:empty,.wheel-extra:empty,.wheel-actions:empty{display:none}
+  .wheel-status{height:24px;min-height:24px;max-height:24px;flex:none;line-height:12px}
 }

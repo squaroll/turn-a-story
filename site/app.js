@@ -1,7 +1,7 @@
-import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit } from './core.js';
+import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit, equalWeights } from './core.js';
 import { drawWheelArtwork } from './wheel-art.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.js';
-import { examples, repairSchoolEventRoutes } from './examples.js';
+import { examples, fillCastPools, repairSchoolEventRoutes } from './examples.js';
 import { revealPools, relationScopes, keyRelation } from './example-data.js';
 import { openShareCard, shareText } from './share.js';
 import { polishArticle } from './article.js';
@@ -154,6 +154,7 @@ function projectFor(projectId) {
 function newRun(project, opts = {}) {
   return {
     id: id(), project: structuredClone(project), node: project.mode === 'fill' ? project.sentences[0].id : project.start,
+    castPools: fillCastPools(project),
     settings: { ...data.settings, ...project.settings, ...opts }, results: {}, live: {}, palette: {}, log: [], rounds: 0,
     pending: null, sentence: null, entries: [], blocked: false, final: '', summaryError: false,
   };
@@ -659,9 +660,17 @@ const keyPerson = () => {
   return (reveal && run.results[reveal.id]?.label) || allyRelation();
 };
 const named = text => text.replaceAll('TA', keyPerson() || '这位关键人物');
-const currentOptions = w => w.options.map((o, i) => ({
-  ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
-}));
+function currentOptions(w) {
+  const options = w.options.map((o, i) => ({
+    ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
+  }));
+  const pool = run.castPools?.[w.castFaction];
+  if (pool && options.length === 16) {
+    const faction = options.filter(option => pool.includes(option.label));
+    if (faction.length === pool.length) return equalWeights(faction);
+  }
+  return options;
+}
 const currentResult = () => spinning ? null : run.pending?.option || null;
 const history = () => run.log.filter(item => item.kind === 'round');
 function circle(w, options, angle = 0, canvas = wheelCanvas) {
