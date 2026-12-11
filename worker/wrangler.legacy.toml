@@ -1,0 +1,22 @@
+name = "turn-a-story"
+main = "index.js"
+compatibility_date = "2026-12-10"
+
+[vars]
+ALLOWED_ORIGINS = "http://localhost:8000,http://127.0.0.1:8000"
+SILICONFLOW_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+SHARED_PER_MINUTE = "10"
+SHARED_PER_DAY = "300"
+PERSONAL_PER_MINUTE = "10"
+PERSONAL_PER_DAY = "300"
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "QUOTAS"
+class_name = "Quotas"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Quotas"]
