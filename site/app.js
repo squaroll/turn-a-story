@@ -17,6 +17,7 @@ function normalizeProject(project) {
   if (!project) return;
   migrateStoryIntros(project);
   initializePrompts(project);
+  project.autoStageSummary ??= true;
 }
 const key = 'turn-a-story-v1';
 const modeNames = { story: '故事续写', setting: '设定更新' };
@@ -1393,11 +1394,10 @@ async function roundText() {
 }
 // 关键人物在角色盘里的权重是普通选项的 3 倍，出场更频繁，揭晓时更有分量。
 function boostJoin(options) {
-  const share = option => option.recruitWeight || 1;
-  const total = options.reduce((sum, option) => sum + share(option), 0);
+  const total = options.reduce((sum, option) => sum + option.weight, 0);
   let used = 0;
   return options.map((option, index) => {
-    const weight = index === options.length - 1 ? 10000 - used : Math.round(10000 * share(option) / total);
+    const weight = index === options.length - 1 ? 10000 - used : Math.round(10000 * option.weight / total);
     used += weight;
     return { ...option, weight };
   });
@@ -1406,11 +1406,12 @@ function boostJoin(options) {
 function recruitAlly(source, label) {
   for (const item of run.project.wheels) {
     if (!source.recruitTargets?.includes(item.id)) continue;
-    if (item.options.length >= 50 || item.options.some(option => option.label === label)) continue;
+    if (run.results[item.id] || item.options.length >= 50 || item.options.some(option => option.label === label)) continue;
     const next = item.options[0]?.to;
     // 选项走向不一致的盘不强行加入，避免新角色被抽中后走错或直接结束。
     if (!next || item.options.some(option => option.to !== next)) continue;
-    item.options = boostJoin([...item.options, { id: id(), label, to: next, recruitWeight: source.recruitWeight || 1 }]);
+    const weight = (source.recruitWeight || 1) * 10000 / item.options.length;
+    item.options = boostJoin([...item.options, { id: id(), label, to: next, weight }]);
   }
 }
 function commit() {
@@ -1691,7 +1692,8 @@ async function prepare(advanceSentence = false) {
   // 学年衔接旁白排在前一学年小结之后：先收束上一阶段，再显示衔接段落。
   const pendingNote = notes.find(item => item.id === run.node);
   const finishedStage = history().at(-1)?.stage;
-  if (pendingNote && pendingNote.kind !== 'summary' && run.project.mode === 'story' && finishedStage && pendingNote.stage !== finishedStage &&
+  if (pendingNote && pendingNote.kind !== 'summary' && run.project.mode === 'story' && run.project.autoStageSummary !== false &&
+      finishedStage && pendingNote.stage !== finishedStage &&
       !run.log.some(item => item.kind === 'summary' && item.stage === finishedStage)) {
     const token = epoch;
     await summarize(false);
@@ -1724,7 +1726,7 @@ async function prepare(advanceSentence = false) {
   const step = s || w;
   const started = epoch;
   const previousStage = history().at(-1)?.stage;
-  const stageChanged = run.project.mode === 'story' && previousStage && w && previousStage !== w.stage;
+  const stageChanged = run.project.mode === 'story' && run.project.autoStageSummary !== false && previousStage && w && previousStage !== w.stage;
   const summarized = stageChanged
     ? run.log.some(item => item.kind === 'summary' && item.stage === previousStage)
     : run.log.some(item => item.kind === 'summary' && item.node === run.node);
