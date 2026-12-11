@@ -1,6 +1,6 @@
 import { END, NEXT, id, wheel, equalWeights, parseTemplate, sentenceText, shortLabels, validate, narrationLimit, redirectStoryNode, migrateStoryIntros } from './core.c4e59306340f.js';
-import { wheelFromPreset } from './preset-library.c092267517f9.js';
-import { generate, projectPrompt, promptLimit, promptStages } from './ai.cbcf95820a81.js';
+import { wheelFromPreset } from './preset-library.8dad6e6fce68.js';
+import { configured, generate, projectPrompt, promptLimit, promptStages, setAIChannel } from './ai.7244c04b11ab.js';
 import { h, button, quiet, field, toggle, input, select, segmented, modal, mount } from './ui.85179200235b.js';
 
 const modes = [['fill', '括号填空'], ['story', '故事续写'], ['setting', '设定更新']];
@@ -20,8 +20,8 @@ export function designProjectDraft(result, mode) {
   const { title, premise, wheels: rows } = result || {};
   const fill = mode === 'fill';
   const validText = (value, max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
-  if (!validText(title, 80) || !validText(premise, 400) || !Array.isArray(rows) || rows.length < 5 || rows.length > 12) {
-    throw Error('AI 项目需要标题、开场和 5–12 个转盘。');
+  if (!validText(title, 80) || !validText(premise, 400) || !Array.isArray(rows) || rows.length < 4 || rows.length > 12) {
+    throw Error('生成结果应包含标题、开场和 4–12 个转盘。');
   }
   if (rows.some(row => !validText(row?.title, 80) || !labelsValid(row.labels, 2, 8)) ||
       new Set(rows.map(row => row.title.trim())).size !== rows.length) throw Error('AI 项目的盘名或选项无效。');
@@ -90,6 +90,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
   let presetId = '';
   let dirtyTemplate = false;
   let view = null;
+  let needsCreationKey = false;
   const box = modal({ title: creating ? '新建项目' : '修改项目', width: 'wide wizard', body: [root], onClose: () => {
     view?.close();
     onClose();
@@ -106,7 +107,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     render();
     view?.draw();
   };
-  const execute = async task => {
+  const execute = async (task, inlineKey) => {
     if (pending) return;
     pending = true;
     note = 'AI 创作中…';
@@ -115,7 +116,10 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     try {
       await task();
     } catch (error) {
-      if (box.el.open && ['shared_quota', 'invalid_key', 'unavailable'].includes(error.code)) offerKey();
+      if (box.el.open && ['shared_quota', 'invalid_key', 'unavailable'].includes(error.code)) {
+        if (inlineKey) needsCreationKey = true;
+        else offerKey();
+      }
       note = error.message;
       noteIsError = true;
     } finally {
@@ -258,7 +262,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     return [unbound ? unbound + ' 处未绑定' : slots.length ? slots.length + ' 处填空' : '无填空',
       s.branch ? '有分支' : '', s.summary ? summaryTitle(s.summaryScope) : ''].filter(Boolean).join(' · ');
   };
-  const candidateBlock = match => candidate && match(candidate) ? h('div', { class: 'group' },
+  const candidateBlock = (match, retry) => candidate && match(candidate) ? h('div', { class: 'group' },
     h('h3', {}, '生成预览'),
     h('p', { class: 'preview' }, candidate.preview),
     candidate.kind === 'project' && project.narrations?.length
@@ -266,7 +270,7 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     h('div', { class: 'actions' },
       button(candidate.kind === 'project' && project.narrations?.length ? '替换项目流程' : '应用预览',
         () => { if (useCandidate() !== false) view?.close(); }, true, pending),
-      asyncButton('重新生成', () => ask(candidate.kind, candidate.w)))) : null;
+      asyncButton('重新生成', () => retry ? retry(candidate.kind) : ask(candidate.kind, candidate.w)))) : null;
 
   function wheelModal(w) {
     const total = h('span', { class: 'muted' });
@@ -393,14 +397,35 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     }));
   }
   function aiModal() {
+    let key = '';
+    const create = kind => {
+      if (!keywords.trim()) {
+        show('请先填写创作需求。', true);
+        return view.draw();
+      }
+      if (key.trim()) {
+        setAIChannel('deepseek', key);
+        key = '';
+        needsCreationKey = false;
+      }
+      if (!configured() || needsCreationKey) {
+        needsCreationKey = true;
+        show('在这个窗口填写 DeepSeek API Key，之后可直接生成。', true);
+        return view.draw();
+      }
+      return ask(kind, undefined, true);
+    };
     openView(() => 'AI 创作', () => ({
       body: [
-        field('想生成什么', input(keywords, value => { keywords = value; }, { maxlength: 400, placeholder: '例如，一场在海底进行的面试' })),
+        field('创作需求', textArea(keywords, value => { keywords = value; },
+          { maxlength: 400, rows: 3, placeholder: '例如，一场在海底进行的面试，包含误入实验室和临时逃生两条路线' })),
+        !configured() || needsCreationKey ? field('DeepSeek API Key', input(key, value => { key = value; },
+          { type: 'password', maxlength: 256, autocomplete: 'off', placeholder: '仅在当前标签页使用' })) : null,
         h('div', { class: 'actions' },
-          asyncButton('生成单盘', () => ask('wheel')),
-          asyncButton('创作整个项目', () => ask('project')),
-          project.mode === 'fill' ? asyncButton('生成填空模板', () => ask('template')) : null),
-        candidateBlock(() => true),
+          asyncButton('创作整个项目', () => create('project'), true),
+          asyncButton('生成单盘', () => create('wheel')),
+          project.mode === 'fill' ? asyncButton('生成填空模板', () => create('template')) : null),
+        candidateBlock(() => true, create),
         statusLine(),
       ],
       foot: [spacer(), button('关闭', () => view.close())],
@@ -463,8 +488,9 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
     dirtyTemplate = false;
     render();
   }
-  function ask(kind, w) {
+  function ask(kind, w, inlineKey = false) {
     return execute(async () => {
+      candidate = null;
       const mode = project.mode;
       const context = {
         项目: project.name.slice(0, 40),
@@ -491,14 +517,23 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
           : '可用 stage 标记阶段、summary: true 进入前小结、live: true 实时生成选项。结果盘填 role: "result"，末尾结局盘填 role: "ending"；两者都要给备用选项。' +
             (mode === 'story' ? '可用 intro 写盘前固定段落，用 quiet: true 让纯铺垫盘停盘不写正文。' : '');
         const { 已有转盘, ...projectContext } = context;
-        const result = await generate('designProject', { ...projectContext,
-          要求: '输出 {"title":"项目标题","premise":"开场","wheels":[{"title":"盘名","labels":["选项"],"to":[2,3]}]}。' + options,
-        }, true, 5200, {}, project);
-        candidate = { kind, ...designProjectDraft(result, mode) };
+        const request = { ...projectContext,
+          要求: '输出 JSON：{"title":"项目标题","premise":"开场","wheels":[{"title":"盘名","labels":["选项甲","选项乙"],"to":[2,3]}]}。' + options,
+        };
+        const generateDraft = async input => designProjectDraft(await generate('designProject', input, true, 5200, {}, project), mode);
+        try {
+          candidate = { kind, ...await generateDraft(request) };
+        } catch (error) {
+          if (error.code && !['bad_response', 'bad_format'].includes(error.code)) throw error;
+          note = '正在重新整理 AI 返回的项目和路线…';
+          refresh();
+          candidate = { kind, ...await generateDraft({ ...request,
+            修正: error.message.slice(0, 100) + ' 比照结构重写完整 JSON。每个选项都必须有一个后继编号，确保所有盘从第一盘可达。' }) };
+        }
       }
       note = '生成完成，可应用或重试。';
       noteIsError = false;
-    });
+    }, inlineKey);
   }
   function wheelBranches(w) {
     return project.mode === 'fill' ? project.sentences.some(s => s.parts.some(p => p.id === s.branch && p.wheel === w.id))
@@ -735,7 +770,8 @@ export function editProject(project, { creating, save, offerKey, getPresets, onC
           migrateStoryIntros(project);
           render();
         }, '项目类型')),
-        field('项目简介', textArea(project.premise, value => { project.premise = value; }, { maxlength: 400, rows: 3 }))) : null,
+        field('项目简介', textArea(project.premise, value => { project.premise = value; }, { maxlength: 400, rows: 3 })),
+        h('div', { class: 'actions' }, button('AI 创作', aiModal, false, pending))) : null,
       step === 1 ? [
         project.mode !== 'fill' ? field(project.mode === 'story' ? '预制故事开头' : '初始设定',
           textArea(project.opening || '', value => { project.opening = value; }, { maxlength: 1200, rows: 3 })) : null,

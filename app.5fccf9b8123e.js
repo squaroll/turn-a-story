@@ -1,12 +1,12 @@
-import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit } from './core.c4e59306340f.js';
+import { END, id, newProject, sentenceText, nextSentence, draw, spinProgress, wheelCrossings, palette, exclusions, validate, migrateStoryIntros, narrationLimit, equalWeights } from './core.c4e59306340f.js';
 import { drawWheelArtwork } from './wheel-art.c2d709bf5ac9.js';
-import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.c092267517f9.js';
-import { examples, repairSchoolEventRoutes } from './examples.92427d7f2403.js';
-import { revealPools, relationScopes, keyRelation } from './example-data.d5255f2b48d9.js';
+import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.8dad6e6fce68.js';
+import { examples, fillCastPools, repairSchoolEventRoutes } from './examples.d8313bf7ecd8.js';
+import { revealPools, relationScopes, keyRelation } from './example-data.11a0ec1cad2f.js';
 import { openShareCard, shareText } from './share.f9a69b1fcc30.js';
-import { polishArticle } from './article.df87b04be6c8.js';
-import { editProject } from './editor.f0b69511ba00.js';
-import { generate, configured, aiChannel, setAIChannel, proxyConfigured, testDeepSeek } from './ai.cbcf95820a81.js';
+import { polishArticle } from './article.bb7f0531aba5.js';
+import { editProject } from './editor.06b5359c9756.js';
+import { generate, configured, aiChannel, setAIChannel, proxyConfigured, testDeepSeek } from './ai.7244c04b11ab.js';
 import { h, button, quiet, modal, mount, field, select, toggle, segmented } from './ui.85179200235b.js';
 import { audioDefaults, speechRateMax, configureAudio, unlockAudio, playSound, playTicks, speakText, stopAudio } from './audio.acff884a79f5.js';
 
@@ -154,6 +154,7 @@ function projectFor(projectId) {
 function newRun(project, opts = {}) {
   return {
     id: id(), project: structuredClone(project), node: project.mode === 'fill' ? project.sentences[0].id : project.start,
+    castPools: fillCastPools(project),
     settings: { ...data.settings, ...project.settings, ...opts }, results: {}, live: {}, palette: {}, log: [], rounds: 0,
     pending: null, sentence: null, entries: [], blocked: false, final: '', summaryError: false,
   };
@@ -659,9 +660,17 @@ const keyPerson = () => {
   return (reveal && run.results[reveal.id]?.label) || allyRelation();
 };
 const named = text => text.replaceAll('TA', keyPerson() || '这位关键人物');
-const currentOptions = w => w.options.map((o, i) => ({
-  ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
-}));
+function currentOptions(w) {
+  const options = w.options.map((o, i) => ({
+    ...o, label: named(run.live[w.id]?.[i] || o.label), ...(o.shortLabel ? { shortLabel: named(o.shortLabel) } : {}),
+  }));
+  const pool = run.castPools?.[w.castFaction];
+  if (pool && options.length === 16) {
+    const faction = options.filter(option => pool.includes(option.label));
+    if (faction.length === pool.length) return equalWeights(faction);
+  }
+  return options;
+}
 const currentResult = () => spinning ? null : run.pending?.option || null;
 const history = () => run.log.filter(item => item.kind === 'round');
 function circle(w, options, angle = 0, canvas = wheelCanvas) {

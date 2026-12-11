@@ -154,6 +154,7 @@ async function modelResponse(address, body, source, key, options) {
 function deepSeekResponse(key, body, options) {
   return modelResponse(AI_CONFIG.DEEPSEEK_URL, {
     ...body, model: AI_CONFIG.DEEPSEEK_MODEL, thinking: { type: 'disabled' },
+    ...(options?.structured ? { response_format: { type: 'json_object' } } : {}),
   }, 'personal', key, options);
 }
 
@@ -165,12 +166,12 @@ export async function testDeepSeek(value, signal) {
   }, { signal });
 }
 
-export async function callModel({ messages, temperature, max_tokens = 2200, onDelta, signal }) {
+export async function callModel({ messages, temperature, max_tokens = 2200, onDelta, signal, structured }) {
   if (isRequesting) throw modelError('busy', 'client');
   isRequesting = true;
   try {
     const body = { messages, temperature, max_tokens, stream: Boolean(onDelta) };
-    if (personalKey) return await deepSeekResponse(personalKey, body, { onDelta, signal });
+    if (personalKey) return await deepSeekResponse(personalKey, body, { onDelta, signal, structured });
     // GLM-5.3 系列强制思考，低档推理才不会被 reasoning 吃掉正文预算
     const glmBody = { ...body, model: AI_CONFIG.MODEL,
       ...(String(AI_CONFIG.MODEL).startsWith('glm-5.3') ? { reasoning_effort: 'low' } : {}) };
@@ -283,6 +284,7 @@ export async function generate(kind, input, json = false, max_tokens, stream = {
       (json ? ' 输出 JSON，禁止 Markdown。' : '') }, { role: 'user', content: payload }],
     temperature: 0.7,
     max_tokens,
+    structured: json && kind === 'designProject',
     ...stream,
   });
   const content = result.choices?.[0]?.message?.content?.trim();
@@ -291,6 +293,6 @@ export async function generate(kind, input, json = false, max_tokens, stream = {
   try {
     return JSON.parse(content.replace(/^~~~(?:json)?\s*|\s*~~~$/g, '').replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, ''));
   } catch {
-    throw Error('AI 的返回格式有误，请重试。');
+    throw Object.assign(Error('AI 的返回格式有误，请重试。'), { code: 'bad_format' });
   }
 }
