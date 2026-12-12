@@ -6,17 +6,25 @@
   <meta name="theme-color" content="#ffffff">
   <title>随机故事大转盘</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.4752862311e2.css">
-  <script type="module" src="./app.9e5aae1d6fc2.js"></script>
+  <link rel="stylesheet" href="./style.43af6f8e6233.css">
+  <script type="module" src="./app.55cff02c7626.js"></script>
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#/"><span aria-hidden="true">✳</span> 随机故事大转盘</a>
+    <div class="top-identity">
+      <a class="brand" href="#/" aria-label="随机故事大转盘首页">
+        <span class="brand-mark" aria-hidden="true"></span><span class="brand-name">随机故事大转盘</span>
+      </a>
+      <h1 id="playing-title" hidden></h1>
+    </div>
     <div class="actions">
-      <a id="projects-link" href="#/projects" hidden>项目 →</a>
-      <button id="settings-button" class="ghost settings-button" type="button" aria-label="设置" aria-haspopup="dialog" title="设置"><span aria-hidden="true">⚙︎</span></button>
+      <a id="projects-link" href="#/projects" hidden>项目</a>
+      <button id="settings-button" class="ghost settings-button" type="button" aria-label="设置" aria-haspopup="dialog" title="设置"></button>
     </div>
   </header>
-  <main id="app"></main>
+  <div id="page-shell" class="scroll-shell">
+    <a id="mobile-projects-link" href="#/projects" hidden>项目</a>
+    <div id="page-scroll" class="scroll-viewport" tabindex="0" role="region" aria-label="页面内容"><main id="app"></main></div>
+  </div>
 </body>
 </html>
