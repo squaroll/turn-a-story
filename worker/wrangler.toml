@@ -1,0 +1,22 @@
+name = "turn-a-story-zai"
+main = "zai.js"
+compatibility_date = "2026-12-10"
+
+[vars]
+ALLOWED_ORIGINS = "https://squaroll.github.io,https://www.bilibilitoy.com"
+ZAI_MODEL = "glm-5.3-flash"
+SHARED_AI_ENABLED = "true"
+SHARED_PER_MINUTE = "10"
+SHARED_PER_DAY = "500"
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "QUOTAS"
+class_name = "Quotas"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Quotas"]
+

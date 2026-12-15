@@ -1,0 +1,19 @@
+{
+  "format": "turn-a-story-project",
+  "version": 1,
+  "project": {
+    "name": "今日天气",
+    "mode": "fill",
+    "wheels": [
+      {
+        "id": "weather",
+        "title": "天气",
+        "options": [
+          { "id": "sunny", "label": "晴天", "weight": 5000 },
+          { "id": "rainy", "label": "雨天", "weight": 5000 }
+        ]
+      }
+    ],
+    "texts": []
+  }
+}

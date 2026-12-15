@@ -1,0 +1,13 @@
+/dist/
+/site/_preview/
+/worker/dist/
+/promo-video/
+/tmp-life-edit.mjs
+__pycache__/
+*.py[cod]
+node_modules/
+.wrangler/
+.env
+.env.*
+.dev.vars
+.dev.vars.*

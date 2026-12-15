@@ -1,0 +1,64 @@
+{
+  "format": "turn-a-story-project",
+  "version": 1,
+  "project": {
+    "id": "port-demo",
+    "name": "港口来信 🐚",
+    "mode": "story",
+    "premise": "一封来信改变了启航计划。",
+    "stageBackgrounds": { "启航": "码头还有一盏灯亮着。" },
+    "factionLimits": { "港务组": 2 },
+    "settings": { "undo": true },
+    "promptSnapshot": {
+      "defaults": {
+        "play.functional.wheelText": { "prompt": "写一小段港口故事。", "limit": 110 }
+      },
+      "presets": {
+        "port-live": { "path": "play.auxiliary.live", "name": "港口来信", "prompt": "给出符合港口气氛的选项。" }
+      }
+    },
+    "wheels": [
+      {
+        "id": "weather",
+        "title": "天气",
+        "stage": "启航",
+        "options": [
+          { "id": "clear", "label": "晴天", "weight": 5000, "color": "#ffc857" },
+          { "id": "storm", "label": "风暴", "weight": 5000, "color": "#5fd0bd" }
+        ]
+      },
+      {
+        "id": "action",
+        "title": "行动",
+        "stage": "启航",
+        "castFaction": "港务组",
+        "group": "港口行动",
+        "live": true,
+        "promptChoice": { "preset": "port-live" },
+        "options": [
+          { "id": "leave", "label": "离港", "weight": 5000 },
+          { "id": "wait", "label": "等消息", "weight": 5000 }
+        ],
+        "rules": [{ "when": [{ "wheel": "weather", "option": "storm" }], "reject": ["leave"] }]
+      }
+    ],
+    "texts": [
+      {
+        "id": "arrival",
+        "kind": "fill",
+        "parts": [
+          { "text": "今日天气：" },
+          { "id": "weather-slot", "hint": "天气", "wheel": "weather" },
+          { "text": "。\n码头的灯仍然亮着。" }
+        ]
+      },
+      {
+        "id": "departure",
+        "kind": "wheelText",
+        "main": ["action"],
+        "secondary": ["weather"],
+        "promptChoice": { "own": "从收信人的视角写一段。" }
+      }
+    ]
+  }
+}
