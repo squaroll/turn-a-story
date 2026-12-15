@@ -2,18 +2,18 @@ import { id, newProject, sentenceText, textBindings, draw, spinProgress, wheelCr
 import { before, migrateProject, protectedOptions } from './flow.166fe7c1f742.js';
 import { functional, openStageLibrary, projectPromptLibrary, promptNode, reactions } from './stage-library.5ec6da7af8a1.js';
 import { compileProjectFile, maxProjectFileBytes, parseProjectFile, projectPresetChoices } from './project-file.af6dc369cfa0.js';
-import { generationFields, generateText, summaryKinds, textTask } from './play-context.3c82e96e302b.js';
+import { generationFields, generateText, summaryKinds, textTask } from './play-context.afc0eb4c8751.js';
 import { drawWheelArtwork, selectedSectorColor, resultWhiteMix, wheelRimWidth } from './wheel-art.4cd9106eae06.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.776af9dc1c00.js';
-import { projects as presets } from './projects-data.15e9e89e0887.js';
+import { projects as presets } from './projects-data.3ca6e265feb8.js';
 import { nextExampleWheel } from './example-updates.76977740dd36.js';
 import { openShareCard, shareText } from './share.2334cb588234.js';
 import { prepareCloudSave, readCloudSave, writeCloudSave } from './toy.544a7e63fcfe.js';
 import { backupEntries, backupSections, backupSelection, parseCloudBackup, restoreBackup } from './cloud-backup.08f976f84179.js';
 import { textLimits } from './text-limits.970af4439502.js';
-import { polishArticle } from './article.38f4ea56ddde.js';
+import { polishArticle } from './article.52a0c84bea01.js';
 import { observeProjectDescriptions, springCard, settle } from './motion.aafed8271068.js';
-import { editProject } from './editor.d187e25a8321.js';
+import { editProject } from './editor.e6afa046c3b4.js';
 import { generate, usePromptLibrary, configured, aiChannel, aiDisabled, setAIChannel, proxyConfigured, testDeepSeek } from './ai.1929505c498f.js';
 import { h, icon, button, quiet, modal, mount, field, select, toggle, segmented, panelButton, actionButton } from './ui.0b3bdc9782be.js';
 import { audioDefaults, speechRateMax, configureAudio, unlockAudio, playSound, playTicks, speakText, stopAudio,

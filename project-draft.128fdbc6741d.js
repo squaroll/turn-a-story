@@ -2,7 +2,7 @@ import { textLength } from './text-limits.970af4439502.js';
 import { id, parseWheelLines, parseTemplate, sentenceText, validate, wheel } from './core.e3641887c813.js';
 import { generate, outputLimit } from './ai.1929505c498f.js';
 import { functions } from './stage-library.5ec6da7af8a1.js';
-import { generationFields } from './play-context.3c82e96e302b.js';
+import { generationFields } from './play-context.afc0eb4c8751.js';
 import { wheelFromPreset } from './preset-library.776af9dc1c00.js';
 
 export const sizes = [['small', '小型'], ['medium', '中型'], ['large', '大型'], ['huge', '超大型']];
