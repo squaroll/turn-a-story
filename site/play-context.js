@@ -167,7 +167,7 @@ export async function generateText(request, project, signal, onDelta, onRetry) {
     for (const items of batches) {
       notes.push({ 正文:await generate(functional('extract'), { [key]:items,
         要求:'为后续正式输出提取本批材料中的人物、事件顺序、关键转折、因果与疑点。只整理已有材料，保留玩家反馈指向的叙事品质。' },
-      false,450,{ signal,onStatus:options.onStatus,fieldValues:options.fieldValues,feedbackPaths:options.feedbackPaths,limit:false },project) });
+      false,1200,{ signal,onStatus:options.onStatus,fieldValues:options.fieldValues,feedbackPaths:options.feedbackPaths,limit:false },project) });
     }
     input[key] = notes;
   }
