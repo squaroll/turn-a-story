@@ -1,15 +1,15 @@
 import { id, newProject, sentenceText, textBindings, draw, spinProgress, wheelCrossings, palette, updatedWheelColor, wheelEligibility, validate, equalWeights } from './core.js';
 import { before, migrateProject, protectedOptions } from './flow.js';
 import { functional, openStageLibrary, projectPromptLibrary, promptNode, reactions } from './stage-library.js';
-import { compileProjectFile, maxProjectFileBytes, parseProjectFile, projectPresetChoices } from './project-file.js';
+import { compileProjectFile, maxProjectFileBytes, parseProjectFile } from './project-file.js';
 import { generationFields, generateText, summaryKinds, textTask } from './play-context.js';
 import { drawWheelArtwork, selectedSectorColor, resultWhiteMix, wheelRimWidth } from './wheel-art.js';
 import { isBuiltinPreset, libraryPresets, openPresetLibrary } from './preset-library.js';
 import { projects as presets } from './projects-data.js';
+import { retiredBuiltinIds } from './retired-projects.js';
 import { nextExampleWheel } from './example-updates.js';
 import { openShareCard, shareText } from './share.js';
-import { prepareCloudSave, readCloudSave, writeCloudSave } from './toy.js';
-import { backupEntries, backupSections, backupSelection, parseCloudBackup, restoreBackup } from './cloud-backup.js';
+import { openCloudSave } from './platform.js';
 import { textLimits } from './text-limits.js';
 import { polishArticle } from './article.js';
 import { observeProjectDescriptions, springCard, settle } from './motion.js';
@@ -72,6 +72,7 @@ for (const [projectId, saved] of Object.entries(data.runs)) {
   if (!saved.project) continue;
   const project = presets.find(item => item.id === projectId) || data.projects[projectId];
   const ids = new Set(project?.texts.map(note => note.id));
+  if (!project && retiredBuiltinIds.has(projectId)) continue;
   if (!project || (saved.node && saved.node !== 'end' && !ids.has(saved.node) && !project.wheels.some(wheel => wheel.id === saved.node))) {
     data.archivedRuns[projectId] ||= { name:saved.project.name, log:saved.log, final:saved.final };
     delete data.runs[projectId];
@@ -169,7 +170,8 @@ const committedTextEntry = key => run?.log.find(item => item.kind === 'text' && 
 const textEntry = key => committedTextEntry(key) || pendingTexts().find(item => item.node === key);
 const needsText = (note, entry) => !entry || note.kind !== 'wheelResult' && !entry.skipped &&
   (!entry.text || entry.failed || entry.polishFailed || note.polish && !entry.polished);
-const needsBoundText = (note,entry) => (aiDisabled() || !entry?.failed && !entry?.polishFailed) && needsText(note,entry);
+const useLocalPlay = () => !configured();
+const needsBoundText = (note,entry) => (useLocalPlay() || !entry?.failed && !entry?.polishFailed) && needsText(note,entry);
 const independentText = note => !textBindings(note).length || note.kind === 'summary' && note.gate && !note.main?.length;
 const currentText = () => currentProject()?.texts.find(note => {
   if (independentText(note)) return !run.textSteps.includes(note.id);
@@ -350,7 +352,6 @@ async function route() {
 }
 const featuredPalettes = {
   'demo-fill': ['#220d52', '#d52f59', '#ffcfaa'],
-  'demo-story': ['#073b26', '#1666db', '#d8c9ff'],
   'demo-setting': ['#4e0c32', '#5a5bd1', '#bcefd5'],
 };
 
@@ -409,7 +410,9 @@ function showProjects() {
           panelButton('导入项目',openProjectImport)),
         h('div', { class:'project-secondary-tools' },
           panelButton('预制转盘',managePresets),panelButton('功能设置',manageStages),
-          panelButton('云存档',openCloudSave),
+          openCloudSave ? panelButton('云存档',() => openCloudSave({
+            getData:() => data, getStoreRevision:() => storeRevision, key, projectFor, presets, presetIds, commitStore, showProjects,
+          })) : null,
           quiet([icon('document'),'文档'],openProjectDocuments,{ 'aria-label':'项目文档',title:'项目文档','aria-haspopup':'dialog' })))),
     h('div', { class: 'project-grid' }, all.map((p,index) => {
       const demo = presetIds.has(p.id);
@@ -561,179 +564,6 @@ function openProjectImport() {
   }
 }
 
-function openCloudSave() {
-  let cloud;
-  let loaded = false;
-  let pending = false;
-  let confirmation;
-  let includeProgress = true;
-  const selected = Object.fromEntries(Object.keys(backupSections).map(section => [section,new Set()]));
-  const status = h('p',{ class:'status',role:'status' });
-  const controller = new AbortController();
-  const box = modal({ title:'B 站云存档',onClosing:() => controller.abort() });
-  function nameOf({ section,id,value }) {
-    if (section === 'wheelPresets') return value.title;
-    if (section === 'runs') return projectFor(id)?.name || cloud?.snapshot.projects[id]?.name || id;
-    if (section === 'projects' || value.name) return value.name;
-    return (promptNode(value.path)?.name || value.path) + ' · 默认设置';
-  }
-  function check(label,checked,update,disabled = false) {
-    return h('label',{ class:'row cloud-choice' },
-      h('input',{ type:'checkbox',checked,disabled,onchange:event => update(event.target.checked) }),label);
-  }
-  function selectItem(section,id,enabled) {
-    if (enabled) selected[section].add(id);
-    else selected[section].delete(id);
-    draw();
-  }
-  function choices() {
-    const groups = { ...data,runs:Object.fromEntries(Object.entries(data.runs).filter(([id]) => presetIds.has(id))),
-      promptLibrary:Object.fromEntries(Object.entries(data.promptLibrary).filter(([id,item]) => id !== item.path ||
-        Object.hasOwn(item,'prompt') && item.prompt !== promptNode(item.path)?.prompt ||
-        Object.hasOwn(item,'limit') && item.limit !== textLimits[item.path])) };
-    const dependencies = new Set([...selected.projects].flatMap(id => {
-      const project = data.projects[id];
-      return project ? projectPresetChoices(project).filter(([id,path]) => data.promptLibrary[id]?.path === path)
-        .map(([id]) => id) : [];
-    }));
-    return [
-      h('p',{ class:'muted' },'每个账号保留一份云备份。勾选要保存的条目。'),
-      ...Object.keys(backupSections).map(section => {
-        const rows = backupEntries({ [section]:groups[section] }).map(row => {
-          const dependency = section === 'promptLibrary' && dependencies.has(row.id);
-          return check(nameOf(row) + (dependency ? ' · 所选项目依赖' : ''),
-            dependency || selected[section].has(row.id),value => selectItem(section,row.id,value),pending || dependency);
-        });
-        return h('fieldset',{ class:'group' },h('legend',{},section === 'runs' ? '内置项目的游玩进度' : backupSections[section]),
-          rows.length ? rows : h('small',{ class:'muted' },'没有可备份的条目。'),
-          section === 'projects' ? check('同时保存所选项目的游玩进度',includeProgress,value => {
-            includeProgress = value;
-            draw();
-          },pending) : null);
-      }),
-    ];
-  }
-  function draw() {
-    const summary = cloud ? '云端备份 · ' + (cloud.manifest.savedAt ? new Date(cloud.manifest.savedAt).toLocaleString('zh-CN') : '旧存档无时间记录') +
-      ' · ' + backupEntries(cloud.snapshot).length + ' 个条目' : loaded ? '云端还没有存档。' : pending ? '正在读取云存档…' : '云存档暂未读取。';
-    const preview = confirmation?.preview();
-    box.setBody(h('p',{},summary),preview?.body || choices(),status);
-    box.setFoot(confirmation ? [
-      button('取消',() => { confirmation = undefined; status.textContent = ''; draw(); },false,pending),
-      h('span',{ class:'grow' }),actionButton(confirmation.label,() => void perform(confirmation.apply),pending || preview.disabled),
-    ] : [
-      !loaded && !pending ? button('重新读取',() => void perform(load)) : null,
-      button('恢复到本机',requestRestore,false,pending || !cloud),h('span',{ class:'grow' }),
-      actionButton('保存到云端',() => void perform(requestSave),pending || !loaded || !Object.values(selected).some(items => items.size)),
-    ]);
-  }
-  function onLimit() { status.textContent = '云存档请求较多，正在等待重试…'; }
-  async function perform(action) {
-    if (pending) return;
-    pending = true;
-    status.classList.remove('error');
-    status.textContent = '';
-    draw();
-    try { await action(); }
-    catch (error) { status.textContent = error.message || '云存档操作失败，请重试。'; status.classList.add('error'); }
-    finally { pending = false; if (!controller.signal.aborted) draw(); }
-  }
-  async function read() {
-    const result = await readCloudSave(onLimit);
-    if (result) result.snapshot = parseCloudBackup(result.snapshot,presets);
-    return result;
-  }
-  async function load() { cloud = await read(); loaded = true; }
-  async function checkCloud(expected) {
-    const latest = await read();
-    controller.signal.throwIfAborted();
-    if (latest?.manifest.digest !== expected) {
-      cloud = latest;
-      confirmation = undefined;
-      throw Error('云端备份发生变化，请重新预览和确认。');
-    }
-  }
-  async function requestSave() {
-    const { snapshot } = backupSelection(data,selected,includeProgress,presets);
-    const rows = backupEntries(snapshot);
-    if (!rows.length) throw Error('请至少选择一个条目。');
-    const prepared = await prepareCloudSave(snapshot);
-    const expected = cloud?.manifest.digest;
-    const included = new Set(rows.map(row => row.key));
-    const removed = cloud ? backupEntries(cloud.snapshot).filter(row => !included.has(row.key)) : [];
-    confirmation = {
-      label:cloud ? '确认替换备份' : '确认保存',
-      preview:() => ({ body:[
-        h('p',{},'将保存 ' + rows.length + ' 个条目。'),
-        h('ul',{},rows.map(row => h('li',{},backupSections[row.section] + ' · ' + nameOf(row)))),
-        removed.length ? h('div',{},h('p',{},'将从云端备份移出的条目'),h('ul',{},removed.map(row =>
-          h('li',{},backupSections[row.section] + ' · ' + nameOf(row))))) : null,
-      ] }),
-      apply:async () => {
-        status.textContent = '正在保存备份…';
-        await checkCloud(expected);
-        const manifest = await writeCloudSave(prepared,cloud?.manifest.count ?? 0,onLimit,() => checkCloud(expected));
-        cloud = { manifest,snapshot };
-        confirmation = undefined;
-        status.textContent = '已保存到云端。';
-      },
-    };
-  }
-  function requestRestore() {
-    const expected = cloud.manifest.digest;
-    const snapshot = cloud.snapshot;
-    const replace = new Set();
-    const previewRevision = localStorage.getItem(key);
-    function describe(section,value) {
-      if (section === 'projects') return value.name + ' · ' + value.wheels.length + ' 个转盘 · ' + value.texts.length + ' 个文本栏';
-      if (section === 'runs') return value.log.length + ' 条记录' + (value.updatedAt ? ' · ' + new Date(value.updatedAt).toLocaleString('zh-CN') : '');
-      if (section === 'wheelPresets') return value.title + ' · ' + value.options.length + ' 个选项';
-      return [value.name,value.path,value.limit && value.limit + ' 字',typeof value.prompt === 'string' && '提示词 ' + value.prompt.length + ' 字']
-        .filter(Boolean).join(' · ');
-    }
-    confirmation = {
-      label:'确认恢复',
-      preview:() => {
-        const { changes,warnings } = restoreBackup(data,snapshot,replace);
-        return { body:[
-          h('p',{},'同 ID 的条目有冲突时，默认保留本机。'),
-          ...changes.map(row => {
-            const label = backupSections[row.section] + ' · ' + nameOf(row);
-            if (row.skipped) return h('p',{ class:'muted' },label + ' · 保留了不同版本的本机项目，跳过云端进度');
-            if (row.conflict) return h('div',{ class:'group' },
-              check('用云端覆盖 ' + label,replace.has(row.key),value => {
-                if (value) replace.add(row.key);
-                else replace.delete(row.key);
-                draw();
-              },pending),
-              h('small',{ class:'muted' },'本机 · ' + describe(row.section,row.local)),
-              h('small',{ class:'muted' },'云端 · ' + describe(row.section,row.value)));
-            return h('p',{},label + (row.same ? ' · 内容相同，跳过' : ' · 将恢复'));
-          }),
-          warnings.length ? h('ul',{ class:'status' },warnings.map(warning => h('li',{},warning))) : null,
-        ],disabled:!changes.some(row => row.apply) };
-      },
-      apply:async () => {
-        const before = localStorage.getItem(key);
-        if (before !== previewRevision || before !== storeRevision) throw Error('本机存档发生变化，请刷新页面后重新预览。');
-        const beforeData = JSON.stringify(data);
-        const plan = restoreBackup(data,snapshot,replace);
-        status.textContent = '正在恢复备份…';
-        await checkCloud(expected);
-        if (localStorage.getItem(key) !== before || JSON.stringify(data) !== beforeData) {
-          throw Error('本机存档发生变化，请刷新页面后重新预览。');
-        }
-        commitStore(plan.next);
-        confirmation = undefined;
-        showProjects();
-        status.textContent = '已恢复选定条目。';
-      },
-    };
-    draw();
-  }
-  void perform(load);
-}
-
 function promptReferences(presetId) {
   return [...presets,...Object.values(data.projects)].flatMap(project => [
     ...Object.entries(project.promptChoices || {}).map(([key]) => [project.promptChoices,key]),
@@ -828,7 +658,7 @@ function openSettings() {
   const initial = aiChannel();
   let channel = initial;
   const audio = { ...data.audio };
-  const defaultLabel = proxyConfigured ? '站点共享 AI' : '本地文案';
+  const defaultLabel = proxyConfigured ? '站点共享 AI' : '本地模式';
   const channels = [['default', defaultLabel], ['deepseek', '个人 DeepSeek'], ['off','不使用 AI']];
   const details = h('div', { class: 'group' });
   const status = h('p', { class: 'status error', role: 'status' });
@@ -900,7 +730,7 @@ function openSettings() {
     keyField.value = '';
     keyField.placeholder = channel === initial ? '已配置，留空保留现有 Key' : '';
     mount(details, channel === 'off' ? h('p',{ class:'muted' },'实时盘使用备用选项，补写栏只展示主盘结果。续写、总结和润色会略过。') : channel === 'default'
-      ? h('p', { class: 'muted' }, proxyConfigured ? '使用站点的共享额度。运行 AI 功能时，所需文字经站点服务发送给 z.ai。' : '使用预制选项和本地文案。')
+      ? h('p', { class: 'muted' }, proxyConfigured ? '运行 AI 功能时，所需文字会发送给本站配置的共享服务。' : '不发送 AI 请求。实时盘使用备用选项；正文保留已有内容，AI 续写、总结和润色会略过。')
       : [
         field('DeepSeek API Key', keyField),
         h('p', { class: 'muted' }, '当前标签页将所需文字直接发送给 DeepSeek。测试连接会发出一次简短请求。'),
@@ -1523,8 +1353,8 @@ function logSlide(item) {
   const waiting = !item.skipped && !item.generating && !failed && (!item.text || note?.polish && !item.polished);
   const action = failed ? '重试生成正文' : waiting ? '生成正文' : '重新生成此段 AI 文本';
   const retryPolish = Boolean(item.polishFailed || item.text && note?.polish && !item.failed);
-  const status = aiDisabled() ? '' : item.generating ? textNotice : failed ? item.error || '生成失败，请重试。' : waiting ? '等待生成。' : '';
-  const regenerate = note && !aiDisabled() && !item.generating && (failed || waiting || item.generated || item.polished)
+  const status = useLocalPlay() ? '' : item.generating ? textNotice : failed ? item.error || '生成失败，请重试。' : waiting ? '等待生成。' : '';
+  const regenerate = note && !useLocalPlay() && !item.generating && (failed || waiting || item.generated || item.polished)
     ? textAction(action,() => regenerateLog(item,retryPolish)) : null;
   const marks = boundResults(note,results,item.skipped && !item.text);
   if (!marks && item.skipped && !item.text) return null;
@@ -1729,9 +1559,9 @@ function play() {
   if (s && !textEntry(s.id) && ['fill','wheelText'].includes(s.kind) && !textReady(s,run.results)) {
     const key = 'text-' + s.id;
     const ready = textReady(s);
-    textSlides.push(textSegment(s.id,s.title,[s.kind === 'fill' ? fillText(s,textResults()) : boundResults(s,textResults(),aiDisabled()),
+    textSlides.push(textSegment(s.id,s.title,[s.kind === 'fill' ? fillText(s,textResults()) : boundResults(s,textResults(),useLocalPlay()),
       typedDisplay?.key === key ? aiText(key, '') : null,
-      ready && aiDisabled() ? null : h('p',{ class:'status text-status',role:'status' },ready ? '等待生成。' : '等待绑定转盘停稳。')]));
+      ready && useLocalPlay() ? null : h('p',{ class:'status text-status',role:'status' },ready ? '等待生成。' : '等待绑定转盘停稳。')]));
   }
   textTrack.append(...textSlides);
   if (ended) {
@@ -1752,7 +1582,7 @@ function play() {
   wheelCanvas = view.canvas;
   const canvas = wheelCanvas;
   canvas.paintWheel = w ? () => circle(w, options, previousAngle, canvas) : null;
-  const liveFailure = !aiDisabled() && w && !result && !spinning && liveLabels(w) && run.live[w.id]?.error;
+  const liveFailure = !useLocalPlay() && w && !result && !spinning && liveLabels(w) && run.live[w.id]?.error;
   const blockedStatus = blocked ? '「' + w.title + '」的全部选项均受限（' + eligibility.reasons.join('、') + '）。' : '';
   const wheelStatus=rerollHint || (spinning ? '转盘转动中…' : result ? '已停盘，等待确认。' :
     blockedStatus || (busy && notice) || liveFailure || notice || storageError);
@@ -1880,7 +1710,7 @@ async function spin() {
   unlockAudio();
   if (followingLatestText()) readingNavigation = { followExisting:true };
   const rerolled = Boolean(run.pending);
-  if (w.live && aiDisabled() && !rerolled) saveLive(w,fallbackLiveOptions(w));
+  if (w.live && useLocalPlay() && !rerolled) saveLive(w,fallbackLiveOptions(w));
   if (rerolled) {
     if (pendingTexts().includes(presenting)) {
       requestController?.abort();
@@ -2026,7 +1856,7 @@ function liveSignature(wheel) {
 }
 function liveLabels(wheel) {
   const saved=run.live[wheel.id];
-  if (wheel.live && aiDisabled() && run.pending?.wheel !== wheel.id && !run.results[wheel.id]) return fallbackLiveOptions(wheel);
+  if (wheel.live && useLocalPlay() && run.pending?.wheel !== wheel.id && !run.results[wheel.id]) return fallbackLiveOptions(wheel);
   if (Array.isArray(saved)) return saved;
   if (run.pending?.wheel === wheel.id || run.results[wheel.id] || saved?.signature === liveSignature(wheel)) return saved?.labels;
 }
@@ -2142,17 +1972,17 @@ async function runText(note, entry, polish) {
 
 async function regenerateLog(entry,polish) {
   const note=currentProject().texts.find(item => item.id === entry.node);
-  if (busy || aiDisabled() || !note || note.kind === 'wheelResult') return;
+  if (busy || useLocalPlay() || !note || note.kind === 'wheelResult') return;
   const token = epoch;
   await runText(note,entry,polish);
   if (token === epoch) void prepare();
 }
 
 async function prepareLive(wheel) {
-  if (busy || spinning || aiDisabled() || run.pending || currentWheel()?.id !== wheel.id) return;
+  if (busy || spinning || useLocalPlay() || run.pending || currentWheel()?.id !== wheel.id) return;
   const slots=liveSlots(wheel);
   const fallback=fallbackLiveOptions(wheel);
-  if (!slots.length || !configured()) { saveLive(wheel,fallback); persist(); return; }
+  if (!slots.length) { saveLive(wheel,fallback); persist(); return; }
   const token=epoch;
   const signature=liveSignature(wheel);
   const controller=new AbortController();
@@ -2205,7 +2035,7 @@ async function prepare() {
     const independent = independentText(note);
     if (independent && previewing) break;
     let entry=textEntry(note.id);
-    const local = note.kind === 'wheelResult' || aiDisabled();
+    const local = note.kind === 'wheelResult' || useLocalPlay();
     if (!local && (entry?.failed || entry?.polishFailed)) break;
     if (!entry) {
       const results=textResults();

@@ -147,7 +147,7 @@ test('SQLite 配额按北京时间切日，分钟计数通过 Alarm 清理', asy
   assert.equal((await quotas.fetch(request('first'))).status,200);
 });
 
-test('浏览器清理旧直连 Key，共享请求与个人 DeepSeek 凭据分离', async t => {
+test('浏览器清理旧直连 Key，退出个人 DeepSeek 后默认不联网', async t => {
   const stored = new Map([['turn-a-story.zai-direct-key','synthetic-legacy-token']]);
   const previous = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
   Object.defineProperty(globalThis,'sessionStorage',{ configurable:true,value:{
@@ -162,13 +162,13 @@ test('浏览器清理旧直连 Key，共享请求与个人 DeepSeek 凭据分离
   ai.setAIChannel('deepseek','synthetic-personal-token');
   await ai.callModel({ messages,temperature:.4 });
   ai.setAIChannel('default','');
-  await ai.callModel({ messages,temperature:.4 });
-  const [[personal,personalOptions],[shared,sharedOptions]] = fetch.mock.calls.map(call => call.arguments);
+  await assert.rejects(ai.callModel({ messages,temperature:.4 }),{ code:'unavailable' });
+  assert.equal(fetch.mock.calls.length,1);
+  const [[personal,personalOptions]] = fetch.mock.calls.map(call => call.arguments);
   assert.equal(personal,'https://api.deepseek.com/chat/completions');
   assert.equal(personalOptions.headers.Authorization,'Bearer synthetic-personal-token');
-  assert.equal(shared,'https://turn-a-story-zai.squaroll.workers.dev/chat');
-  assert.equal(sharedOptions.credentials,'omit');
-  assert.equal(sharedOptions.headers.Authorization,undefined);
+  assert.equal(personalOptions.credentials,'omit');
+  assert.equal(ai.configured(),false);
   assert.equal(stored.size,0);
 });
 

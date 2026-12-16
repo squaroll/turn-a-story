@@ -1,5 +1,7 @@
+import { sharedAIUrl } from './deployment.js';
+
 export const AI_CONFIG = {
-  PROXY_URL: 'https://turn-a-story-zai.squaroll.workers.dev',
+  PROXY_URL: sharedAIUrl,
   DEEPSEEK_URL: 'https://api.deepseek.com/chat/completions',
   DEEPSEEK_MODEL: 'deepseek-flash',
   TIMEOUT_MS: 45000,

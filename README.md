@@ -2,31 +2,56 @@
 
 随机转盘故事游戏。转动转盘抽取角色、事件和设定，推进故事。同一转盘结果确认后在本局内可重复引用；项目开启反悔时，确认前可重转一次。
 
-可访问 [在线站点](https://squaroll.github.io/turn-a-story/) 试玩。
+[项目的在线演示](https://squaroll.github.io/turn-a-story/) 以实际部署版本为准；下文描述的是从此源码构建的版本。
 
 ## AI 提示词更新
 
 默认提示词已更新，并在功能设置中新增项目提纲、预制转盘、文章提纲和分批提取四项。已保存的自定义提示词继续优先使用。要采用新版默认文案，可在对应节点选择「恢复默认提示词」。
 
-## 本地预览
+## 本地预览和测试
 
-在项目目录运行 `python preview.py`，打开 `http://127.0.0.1:8010/preview`。每次打开或刷新页面都会按文件内容给资源命名，避免混用新旧文件。可用 `--port` 指定端口。
+需要 Python 3.10+。在根目录运行 `python preview.py` 后打开 `http://127.0.0.1:8010/preview`，可以用 `--port` 换端口。刷新页面会重新生成带内容哈希的资源。普通预览不加载 B 站 Toy SDK，也不显示 Toy 云存档；项目和进度仍保存在当前浏览器，分享卡仍可下载为 PNG 或 PNG 批量 ZIP。
 
-## 部署 AI 代理
+使用 Node.js 24+ 和 Python 运行测试（Toy 构建测试需要 Pillow：`python -m pip install Pillow`）：
 
-「站点共享 AI」使用 Cloudflare Worker 连接 z.ai。凭据、额度、暂停和发布流程见 [站点共享 AI 维护指南](docs/shared-ai-operations.md)。
+```sh
+node --test tests/*.test.mjs
+```
 
-个人用户可在设置里选择「个人 DeepSeek」、填写 Key、测试连接并保存。浏览器直接访问 DeepSeek。Key 保留在当前标签页会话中，切回共享通道时清除。
+## 构建和部署网页
 
-## 打包与 Toy 预览
+```sh
+python build.py
+python -m http.server 8010 --bind 127.0.0.1 --directory dist/web
+```
 
-用 Python 和 Pillow 运行 `python build.py`。`dist/turn-a-story.zip` 只含静态前端，`dist/cover.png` 单独用于上传封面。运行官方 `toy_doctor.py` 检查 ZIP 与封面，再通过官方 Toy CLI 生成预览。用 B 站 App 和桌面浏览器检查后发布。
+用浏览器访问 `http://127.0.0.1:8010/` 检查成品。部署到任意静态站点时，把 `dist/web/` 内的文件（或将 `dist/turn-a-story-web.zip` 解压后的文件）发布到网站目录，入口是 `index.html`。例如，使用 GitHub Pages 时，可把这组构建产物发布到 Pages 配置指定的来源；不要上传源码目录或误用下面的 Toy ZIP。构建命令本身不会发布任何文件。
 
-分享卡在支持相册保存的 B 站 App 内可直接保存到相册，在浏览器内可下载 PNG。项目页的「云存档」可将一个项目及其进度保存到当前 B 站账号，并在同一 Toy 的另一台设备恢复。普通网页继续使用当前浏览器的本地存档。 [Toy JS SDK](https://www.bilibili.com/toy/publish/sdk)
+## AI：默认本地，按需连接
+
+- **本地模式（默认）**：无需 API Key，不向 AI 服务发送请求。实时转盘使用备用选项，已有内容可查看，需要 AI 的续写、总结和润色会跳过。
+- **个人 DeepSeek**：在设置中选择「个人 DeepSeek」、填写自己的 API Key 并保存，也可测试连接。所需文字由当前标签页直接发送给 DeepSeek；Key 保留在标签页会话中，切换通道时清除，不放进项目文件。
+- **自建共享服务（可选）**：构建或预览时传入 `--ai-proxy-url https://你的代理域名`，或设置环境变量 `TURN_A_STORY_AI_PROXY_URL`。部署者显式启用后，用户才会看到「站点共享 AI」。填写服务**基地址**，客户端会追加 `/chat`；地址会写入公开的静态产物，不可包含凭据。服务需接受来自实际前端来源的 CORS 请求，按现有客户端协议接受 POST 并返回对话结果（JSON 或可选 SSE）。仓库保留一份 Cloudflare Worker 实现，参考 [共享 AI 维护指南](docs/shared-ai-operations.md)。自行部署时先配置自己的服务名、来源白名单和独立秘密，不必使用原作者的服务。
+
+## 单独打包 B 站 Toy
+
+```sh
+python -m pip install Pillow
+python build.py --target toy
+python preview.py --target toy
+```
+
+显式 Toy 构建才加载 B 站 SDK，生成供 Toy 上传的 `dist/turn-a-story.zip` 和单独的 `dist/cover.png`（1200×900）。不要将这份 ZIP 当作普通网页部署。提交前用官方 `toy_doctor.py` 检查 ZIP 和封面，并用官方 Toy CLI 生成预览，在 B 站 App 内检查账号云存档和相册权限。Toy 内的云备份和相册保存依赖 SDK 与平台权限；在普通浏览器中打开 Toy 预览时不具备这些权限。若你有自己的共享 AI，可对 Toy 使用与网页相同的显式配置。[Toy JS SDK](https://www.bilibili.com/toy/publish/sdk)
+
+## 许可与第三方说明
+
+本项目的原创代码采用 [MIT 许可证](LICENSE)。Howler.js 保留其原作者的许可声明（`site/howler.js`）；两份分享卡字体的声明见 `site/grid-ofl.txt` 和 `site/letter-ofl.txt`。这些许可仅适用于各自的材料。项目采用 MIT 不代表第三方素材、品牌、示例中的第三方名称或用户导入内容也获得 MIT 授权。
+
+原同人内置预设已从新版本移除。更新不会主动删除原有浏览器进度，但旧内置项目不再通过首页或旧游玩链接打开；已复制为自建项目或自行导入的项目不受影响。
 
 ## 项目和游玩
 
-首页依次展示三个预制项目：《MBTI末日式恋综》《HP故事新编》《人生重启》。已有存档时，卡片会提供继续或确认重开，也可以复制预制项目后在副本中修改；删除自建项目会同时清除对应的本地游玩进度。
+首页展示五个内置项目：《MBTI末日式恋综》《人生重启》《16MBTI的炸裂情史》《掉线勇者》《随机一只OC》。已有存档时，卡片会提供继续或确认重开，也可以复制预制项目后在副本中修改；删除自建项目会同时清除对应的本地游玩进度。
 
 **预制转盘与项目编辑**
 

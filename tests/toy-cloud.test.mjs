@@ -70,6 +70,19 @@ test('兼容旧单项目存档、内置进度，并在写入前检查无效条�
   assert.throws(() => parseCloudBackup({ schemaVersion:2,...empty(),projects:JSON.parse('{"__proto__":{}}') },builtins),/无效条目 ID/);
 });
 
+test('已下架内置项目的旧云进度仍可和其他条目一起读取，不再要求内置项目内容',() => {
+  const source = fixtures();
+  const id = 'demo-story';
+  const history = saved(id,source.runs['story-a'].results.first);
+  assert.equal(builtins.some(project => project.id === id),false);
+  const former = parseCloudBackup({ projectId:id,run:history },builtins);
+  assert.equal(former.runs[id].log.length,1);
+  const mixed = parseCloudBackup({ schemaVersion:2,...source,runs:{ ...source.runs,[id]:history } },builtins);
+  assert.equal(mixed.runs[id].log[0].title,history.log[0].title);
+  assert.ok(mixed.projects['story-a']);
+  assert.ok(restoreBackup(empty(),mixed).next.runs[id]);
+});
+
 test('新设备可恢复预设和进度，同 ID 冲突默认保留本机并按项目版本跳过进度',() => {
   const source = fixtures();
   const choices = selection();
@@ -98,7 +111,7 @@ test('新设备可恢复预设和进度，同 ID 冲突默认保留本机并按�
   assert.equal(restored.projects['story-a'].name,'本机版本');
 });
 
-test('三套内置项目的自建副本均能通过云备份结构校验',() => {
+test('现有内置项目的自建副本均能通过云备份结构校验',() => {
   const state = empty();
   const choices = selection();
   for (const project of builtins) {

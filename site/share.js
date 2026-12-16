@@ -1,5 +1,5 @@
 import { icon, h, button, quiet, modal } from './ui.js';
-import { saveToAlbum, supportsAlbum } from './toy.js';
+import { saveToAlbum, supportsAlbum } from './platform.js';
 import { zipPngs } from './share-zip.js';
 
 const width = 900;

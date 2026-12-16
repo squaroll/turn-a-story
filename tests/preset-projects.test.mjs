@@ -12,12 +12,13 @@ import { textTask } from '../site/play-context.js';
 import { aiChannel, callModel, configured, generate, previewRequest, setAIChannel, testDeepSeek } from '../site/ai.js';
 
 const examples = new URL('../examples/',import.meta.url);
-const added = projects.slice(3);
+const added = projects.slice(2);
 
 test('预制项目保留原素材和规则，勇者每个转盘都有一段正文',() => {
   const sources = readdirSync(examples).filter(name => /^0[4-6]-.*\.turn-project\.json$/.test(name)).sort();
   assert.deepEqual(added.map(project => project.name),['16MBTI的炸裂情史','掉线勇者','随机一只OC']);
-  assert.equal(new Set(projects.map(project => project.id)).size,6);
+  assert.deepEqual(projects.slice(0,2).map(project => project.name),['MBTI末日式恋综','人生重启']);
+  assert.equal(new Set(projects.map(project => project.id)).size,5);
   assert.equal(sources.length,added.length);
   for (const [index,name] of sources.entries()) {
     const source = parseProjectFile(readFileSync(new URL(name,examples))).project;
@@ -227,6 +228,6 @@ test('关闭 AI 清除会话 Key、取消生成与测试请求，并在恢复通
   await assert.rejects(generate('play.functional.summary',{}),{ code:'ai_disabled' });
   assert.equal(requests.length,2);
   setAIChannel('default');
-  await callModel(args);
-  assert.match(requests[2].url,/\/chat$/u);
+  await assert.rejects(callModel(args),{ code:'unavailable' });
+  assert.equal(requests.length,2);
 });

@@ -2,14 +2,13 @@
 
 from argparse import ArgumentParser
 from collections import deque
-from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import socket
 from threading import Lock
 from urllib.parse import urlsplit
 
-from build import SITE, bundle_assets
+from build import SITE, add_build_arguments, bundle_assets, write_static_bundle
 
 
 class PreviewServer(ThreadingHTTPServer):
@@ -24,11 +23,14 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     bundles = deque(maxlen=3)
     bundle_lock = Lock()
 
+    target = "web"
+    ai_proxy_url = ""
+
     def send_head(self):
         name = urlsplit(self.path).path.lstrip("/")
         with self.bundle_lock:
             if name in {"", "index.html", "preview"}:
-                bundle = bundle_assets()
+                bundle = bundle_assets(self.target, self.ai_proxy_url)
                 previous = self.bundles[0] if self.bundles else {}
                 if previous.keys() != bundle.keys() or previous.get("index.html") != bundle["index.html"]:
                     self.bundles.appendleft(bundle)
@@ -41,37 +43,27 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return BytesIO(data)
 
-        del self.headers["If-Modified-Since"]
-        return super().send_head()
+        self.send_error(404, "Not in this preview build")
+        return None
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
 
-def write_static_preview():
-    """Publish the same content-hashed bundle for an existing static server."""
-    bundle = bundle_assets()
-    entry = bundle.pop("index.html")
-    destination = SITE / "_preview"
-    destination.mkdir(exist_ok=True)
-    for name, data in bundle.items():
-        (destination / name).write_bytes(data)
-    entry_draft = destination / "index.html.tmp"
-    entry_draft.write_bytes(entry)
-    entry_draft.replace(destination / "index.html")
-
-
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
+    add_build_arguments(parser)
     parser.add_argument("--port", type=int, default=8010)
     parser.add_argument("--static", action="store_true", help="Write site/_preview for an existing static server")
     args = parser.parse_args()
     if args.static:
-        write_static_preview()
-        print("Static preview written to site/_preview/index.html")
+        destination = SITE / "_preview" / args.target
+        write_static_bundle(destination, bundle_assets(args.target, args.ai_proxy_url))
+        print(f"Static preview written to site/_preview/{args.target}/index.html")
     else:
-        handler = partial(PreviewHandler, directory=str(SITE))
-        with PreviewServer(("127.0.0.1", args.port), handler) as server:
+        PreviewHandler.target = args.target
+        PreviewHandler.ai_proxy_url = args.ai_proxy_url
+        with PreviewServer(("127.0.0.1", args.port), PreviewHandler) as server:
             print(f"Preview at http://127.0.0.1:{server.server_port}/preview", flush=True)
             server.serve_forever()

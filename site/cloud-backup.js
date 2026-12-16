@@ -1,5 +1,6 @@
 import { wheelOptionsError } from './core.js';
 import { migrateProject } from './flow.js';
+import { retiredBuiltinIds } from './retired-projects.js';
 import { projectPresetChoices, validateBackupProject } from './project-file.js';
 import { promptNode } from './stage-library.js';
 import { textLimits, validTextLimit } from './text-limits.js';
@@ -115,7 +116,8 @@ export function parseCloudBackup(input,builtins) {
   let source = input;
   if (!Object.hasOwn(input,'schemaVersion')) {
     const { projectId,project,run } = input;
-    requireValue(safeId(projectId) && (builtin.has(projectId) ? !project : project?.id === projectId));
+    const builtinRun = builtin.has(projectId) || retiredBuiltinIds.has(projectId) && !project;
+    requireValue(safeId(projectId) && (builtinRun ? !project : project?.id === projectId));
     source = { ...input,schemaVersion:2,projects:project ? { [projectId]:project } : {},runs:run ? { [projectId]:run } : {},
       wheelPresets:{},promptLibrary:{} };
   }
@@ -131,7 +133,7 @@ export function parseCloudBackup(input,builtins) {
     return project;
   });
   const runs = dictionary(source.runs,(value,id) => {
-    requireValue(builtin.has(id) || Object.hasOwn(projects,id),'云进度缺少对应项目。');
+    requireValue(builtin.has(id) || retiredBuiltinIds.has(id) || Object.hasOwn(projects,id),'云进度缺少对应项目。');
     return runData(value,id);
   });
   return { schemaVersion:2,projects,runs,wheelPresets:dictionary(source.wheelPresets,wheelPreset),
